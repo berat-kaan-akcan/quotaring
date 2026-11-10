@@ -16,7 +16,7 @@ from .ui import format as fmt
 
 COLORS = {"claude": "#d97757", "codex": "#10a37f", "antigravity": "#4285f4"}
 SHORT_WINDOW = {"5-hour session": "5 hours"}
-RING_TAG = {"5-hour session": "5h", "Weekly": "W"}  # label written on the ring itself
+RING_TAG = {"5-hour session": "5h", "Weekly": "W", "Monthly": "M"}  # label written on the ring itself
 SHORT_PERIODS = (("today", "Today"), ("5h", "5 hours"), ("7d", "7 days"), ("30d", "30 days"), ("all", "All"))
 MONTHS_TR = ("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
 MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -63,13 +63,38 @@ def _initials(label: str) -> str:
     return "".join(w[0].upper() for w in words[:2]) or label[:2]
 
 
-def _model_rows(q, windows: list[dict]) -> list[dict]:
+KINDS = {"5-hour session": "5h", "Weekly": "weekly"}  # what the ring-focus setting can pick
+
+
+def pick(windows: list[dict], focus: str = "auto") -> dict | None:
+    """The limit a ring's number shows: the chosen kind (5 hours, weekly) when the provider has
+    it, else the tightest. General limits come before per-model ones, so the first match wins."""
+    if not windows:
+        return None
+    if focus != "auto":
+        hit = next((w for w in windows if w.get("kind") == focus and not w.get("dim")), None)
+        if hit:
+            return hit
+    live = [w for w in windows if not w.get("dim")] or windows
+    return min(live, key=lambda w: (not w["limited"], w["remaining"]))
+
+
+def ring_order(windows):
+    """General limits first, shortest window first; per-model ones ("Weekly · Fable") after.
+
+    The first two go on a card's rings, so a provider that adds or reorders model-specific
+    limits never pushes its 5-hour and weekly limits off them.
+    """
+    return sorted(windows, key=lambda w: (" · " in w.label, w.window_minutes or float("inf")))
+
+
+def _model_rows(q, ordered, windows: list[dict]) -> list[dict]:
     """Antigravity: one row per model, its group's limits as the ring pair (5 hours, weekly).
 
     A row reads as its tightest limit; the limits themselves stay one per group in the quota,
     so alerts are not repeated for every model that shares them.
     """
-    by_key = {w.key: v for w, v in zip(q.windows, windows)}
+    by_key = {w.key: v for w, v in zip(ordered, windows)}
     rows = []
     for m in q.extra.get("models") or []:
         pair = [by_key[k] for k in m.get("windows", []) if k in by_key]
@@ -94,7 +119,8 @@ def limits_view(snaps, now: float) -> list[dict]:
                 "color": COLORS.get(s.provider_id, "#888888"),
                 "windows": [], "message": "", "level": "info", "note": ""}
         if q.windows and q.state in (State.OK, State.STALE):
-            for w in q.windows:
+            ordered = ring_order(q.windows)
+            for w in ordered:
                 label = tr_label(w.label)
                 label = tr(SHORT_WINDOW[w.label]) if w.label in SHORT_WINDOW else label
                 passed = w.resets_at is not None and w.resets_at <= now
@@ -106,10 +132,18 @@ def limits_view(snaps, now: float) -> list[dict]:
                     "short": tr(SHORT_WINDOW.get(base, base)),  # "5 hours", "Weekly": what a ring is
                     "used": round(used), "remaining": round(max(0.0, 100 - used)),
                     "limited": limited, "dim": not limited and (passed or q.state == State.STALE),
-                    "reset": fmt.resets(w.resets_at, now)})
-            models = _model_rows(q, item["windows"])
+                    "reset": fmt.resets(w.resets_at, now), "kind": KINDS.get(base, "")})
+                if " · " in w.label:  # a per-model limit ("Weekly · Fable"): listed under its general one
+                    item["windows"][-1].update(sub=tr_label(w.label.split(" · ", 1)[1]),
+                                               subOf=tr(SHORT_WINDOW.get(base, base)))
+            models = _model_rows(q, ordered, item["windows"])
             if models:
                 item["windows"] = models
+            else:
+                general = {w["kind"]: w for w in item["windows"] if w["kind"] and "sub" not in w}
+                for w in item["windows"]:
+                    parent = general.get(w["kind"]) if "sub" in w else None
+                    w["sameReset"] = bool(parent and parent["reset"] == w["reset"])
             if q.state == State.STALE:
                 item["note"] = tr("updated {age}").format(age=fmt.age(q.updated_at, now))
         else:
@@ -135,13 +169,23 @@ def limits_tooltip(limits: list[dict], remaining: bool = True) -> str:
     return "\n".join(lines)
 
 
-def ring(snaps, now: float) -> dict:
-    """The tightest current limit across providers: what the panel ring shows."""
+def ring(snaps, now: float, focus: str = "auto") -> dict:
+    """The tightest current limit across providers: what the panel ring shows. With a focus
+    (5 hours, weekly) only limits of that kind count, when any provider has one."""
     worst = None
+    snaps = list(snaps)
+    if focus != "auto" and any(
+            KINDS.get(w.label.split(" · ")[0]) == focus for s in snaps
+            if s.quota.state in (State.OK, State.STALE) for w in s.quota.windows):
+        kinds = {focus}
+    else:
+        kinds = None
     for s in snaps:
         if s.quota.state not in (State.OK, State.STALE):
             continue
         for w in s.quota.windows:
+            if kinds and KINDS.get(w.label.split(" · ")[0]) not in kinds:
+                continue
             if w.resets_at is not None and w.resets_at <= now:
                 continue
             used = 100.0 if w.active_limit(now) else w.used_percent
@@ -156,7 +200,7 @@ def ring(snaps, now: float) -> dict:
             "limited": limited, "label": f"{name} · {label}"}
 
 
-def chosen_ring(limits: list[dict], provider: str, *labels: str | None) -> dict | None:
+def chosen_ring(limits: list[dict], provider: str, *labels: str | None, focus: str = "auto") -> dict | None:
     """The ring of the provider chosen for the tray: the first of `labels` it has (the model
     chosen for the tray, then the pinned one), else its tightest limit.
     None when it has no usable limit, so the caller falls back to the overall tightest."""
@@ -164,8 +208,9 @@ def chosen_ring(limits: list[dict], provider: str, *labels: str | None) -> dict 
     live = [w for w in (item["windows"] if item else []) if not w["dim"]]
     if not live:
         return None
-    w = next((x for lb in labels if lb for x in live if x["label"] == lb), None) or min(
-        live, key=lambda x: (not x["limited"], x["remaining"]))
+    w = next((x for lb in labels if lb for x in live if x["label"] == lb), None) or pick(live, focus)
+    if w.get("pair"):  # a model (Antigravity): its 5-hour or weekly limit, as chosen
+        w = {**(pick(w["pair"], focus) or w), "label": w["label"]}
     level = "bad" if w["limited"] or w["remaining"] <= 10 else "warn" if w["remaining"] <= 30 else "ok"
     return {"available": True, "used": w["used"], "remaining": w["remaining"], "level": level,
             "limited": w["limited"], "label": f"{item['name']} · {w['label']}"}
@@ -242,12 +287,13 @@ def tokens_view(snaps, now: float) -> dict:
 
 
 def widget_view(snapshots, now: float, tray_provider: str = "", pinned: dict | None = None,
-                tray_label: str = "") -> dict:
+                tray_label: str = "", focus: str = "auto") -> dict:
     snaps = list(snapshots)
     limits = limits_view(snaps, now)
     return {
-        "ring": (tray_provider and chosen_ring(limits, tray_provider, tray_label, (pinned or {}).get(tray_provider)))
-        or ring(snaps, now),
+        "ring": (tray_provider and chosen_ring(limits, tray_provider, tray_label, (pinned or {}).get(tray_provider),
+                                               focus=focus))
+        or ring(snaps, now, focus),
         "trayProvider": tray_provider,
         "limits": limits,
         "tokens": tokens_view(snaps, now),

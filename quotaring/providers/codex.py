@@ -6,7 +6,10 @@ are reported as unsupported; API billing is never mixed in.
 
 from __future__ import annotations
 
+import os
+import sys
 import time
+from pathlib import Path
 
 from .. import __version__, paths
 from ..aggregate import aggregate, daily_totals, retention_cutoff
@@ -136,8 +139,10 @@ def windows_from_rate_limits(payload: dict) -> tuple[list[QuotaWindow], str | No
                 label = slot.capitalize()
             elif mins <= 6 * 60:
                 label = f"{round(mins / 60)}-hour session" if mins >= 60 else f"{mins}-minute"
-            elif mins >= 6 * 1440:
+            elif 6 * 1440 <= mins <= 8 * 1440:
                 label = "Weekly"
+            elif 28 * 1440 <= mins <= 31 * 1440:
+                label = "Monthly"  # free plans: one 30-day window
             else:
                 label = f"{round(mins / 1440)}-day"
             if name:
@@ -146,6 +151,60 @@ def windows_from_rate_limits(payload: dict) -> tuple[list[QuotaWindow], str | No
             resets = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > 0 else None
             windows.append(QuotaWindow(f"{bid}:{slot}", label, max(0.0, min(100.0, float(used))), resets, mins))
     return windows, plan
+
+
+def codex_candidates() -> list[Path]:
+    """Where Codex installs put the binary when a GUI session's PATH does not reach it.
+
+    In order: the official standalone installer (chatgpt.com/codex/install.sh / install.ps1),
+    package managers, then the desktop apps' bundled copy and the per-user copy they keep in
+    CODEX_HOME. Newer installs come first, so an old copy is only a last resort.
+    """
+    home = Path.home()
+    codex_home = paths.codex_home()
+    standalone = codex_home / "packages" / "standalone" / "current"
+    plugin_copy = codex_home / "plugins" / ".plugin-appserver"
+    custom = os.environ.get("CODEX_INSTALL_DIR")
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        roaming = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        found = [Path(custom) / "codex.exe"] if custom else []
+        found += [
+            local / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe",  # install.ps1
+            standalone / "bin" / "codex.exe",
+            standalone / "codex.exe",
+            roaming / "npm" / "codex.cmd",  # npm install -g @openai/codex
+            home / "scoop" / "shims" / "codex.exe",
+            plugin_copy / "codex.exe",  # kept by the Codex / ChatGPT desktop app
+        ]
+        # The Microsoft Store / winget app (OpenAI.Codex); newest version folder first.
+        apps = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "WindowsApps"
+        try:
+            found += [d / "app" / "resources" / "codex.exe"
+                      for d in sorted(apps.glob("OpenAI.Codex_*"), reverse=True)]
+        except OSError:  # WindowsApps is usually not listable
+            pass
+        return found
+    found = [Path(custom) / "codex"] if custom else []
+    found += [
+        home / ".local" / "bin" / "codex",  # install.sh
+        standalone / "bin" / "codex",
+        standalone / "codex",
+        home / ".npm-global" / "bin" / "codex",
+        Path("/opt/homebrew/bin/codex"),
+        Path("/usr/local/bin/codex"),
+        Path("/home/linuxbrew/.linuxbrew/bin/codex"),
+        Path("/usr/lib/chatgpt/resources/codex"),  # ChatGPT desktop for Linux
+        plugin_copy / "codex",  # kept by the desktop app
+    ]
+    return found
+
+
+def locate_codex(command: str) -> str | None:
+    exe = find_executable(command)
+    if exe or command != "codex":  # a command set by the user is used as given
+        return exe
+    return next((str(p) for p in codex_candidates() if p.is_file()), None)
 
 
 class CodexProvider(Provider):
@@ -178,7 +237,7 @@ class CodexProvider(Provider):
                           exact=True, files=len(self._states.files), daily=daily_totals(events, now))
 
     def _collect_quota(self, now: float) -> Quota:
-        exe = find_executable(self.settings.codex_command)
+        exe = locate_codex(self.settings.codex_command)
         if not exe:
             return Quota(State.NOT_INSTALLED, detail="`codex` CLI not found")
         account, payload = with_retries(lambda: self._query(exe), attempts=3)

@@ -100,7 +100,7 @@ class Backend(QObject):
     settingsFormChanged = Signal()
     settingsSaved = Signal("QVariantMap")
 
-    PREFS = {"showRemaining": ("show_remaining", bool)}
+    PREFS = {"showRemaining": ("show_remaining", bool), "ringFocus": ("ring_focus", str)}
 
     def __init__(self, settings, palette: Palette):
         super().__init__()

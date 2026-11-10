@@ -10,7 +10,7 @@ from ..viewmodel import COLORS
 NAMES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
 NO_QUOTA: dict[str, str] = {}  # providers without any quota source: their toggle is disabled
 SCALARS = ("local_refresh_seconds", "quota_refresh_seconds", "timeout_seconds", "theme", "language", "accent",
-           "show_remaining", "start_at_login", "notify_enabled", "notify_limit_reached", "notify_reset",
+           "show_remaining", "ring_focus", "start_at_login", "notify_enabled", "notify_limit_reached", "notify_reset",
            "update_prices", "check_updates", "claude_command", "codex_command")
 
 
@@ -27,7 +27,9 @@ def form(s: Settings, autostart_supported: bool, notify_supported: bool = True) 
         "local": "Local refresh every", "quota": "Quota refresh every", "timeout": "Query timeout",
         "seconds": "seconds", "theme": "Theme", "system": "Follow system", "light": "Light", "dark": "Dark",
         "language": "Language", "accent": "Accent colour", "slate": "Slate", "ink": "Ink", "amber": "Amber",
-        "remaining": "Show limits as the percent left (off: used)", "autostart": "Start at login",
+        "remaining": "Show limits as the percent left (off: used)",
+        "ringFocus": "Number on the rings and tray", "ringFocusHint": "Lowest picks whichever limit is closest to running out",
+        "focusAuto": "Lowest", "focus5h": "5 hours", "focusWeekly": "Weekly", "autostart": "Start at login",
         "prices": "Update API prices", "pricesHint": "Weekly, for the cost estimate on the Tokens page",
         "updates": "Check for updates", "updatesHint": "Shows when a new QuotaRing version is out",
         "notifications": "Notifications", "notifyEnabled": "Quota notifications",

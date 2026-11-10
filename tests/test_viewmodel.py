@@ -157,3 +157,48 @@ def test_tray_shows_the_chosen_model_before_the_pinned_one():
     r = viewmodel.chosen_ring(limits, "antigravity", "Gemini 3.8 Flash", "Gemini 4 Argon")
     assert r["remaining"] == 99 and r["label"] == "Antigravity · Gemini 3.8 Flash"
     assert viewmodel.chosen_ring(limits, "codex", "", None) is None
+
+
+def test_model_specific_limits_never_take_the_rings():
+    """A new per-model limit ("Weekly · Fable"), even reported first, goes below the rings."""
+    import time as _t
+    from quotaring.model import LocalUsage, ProviderSnapshot, Quota, QuotaWindow, State
+    now = _t.time()
+    q = Quota(State.OK, [
+        QuotaWindow("fable", "Weekly · Fable", 0.0, now + 86400, 10080),
+        QuotaWindow("seven_day", "Weekly", 67.0, now + 86400, 10080),
+        QuotaWindow("five_hour", "5-hour session", 1.0, now + 3600, 300),
+    ], plan="Pro")
+    snap = ProviderSnapshot("claude", "Claude Code", LocalUsage(State.OK), q)
+    rows = viewmodel.limits_view([snap], now)[0]["windows"]
+    assert [r["remaining"] for r in rows] == [99, 33, 100]
+    assert not any(r.get("pair") for r in rows)  # stays a two-ring card, not per-model rows
+
+
+def _focus_snap(now):
+    from quotaring.model import LocalUsage, ProviderSnapshot, Quota, QuotaWindow, State
+    q = Quota(State.OK, [
+        QuotaWindow("five_hour", "5-hour session", 1.0, now + 3600, 300),
+        QuotaWindow("seven_day", "Weekly", 67.0, now + 86400, 10080),
+        QuotaWindow("fable", "Weekly · Fable", 0.0, now + 86400, 10080),
+    ], plan="Pro")
+    return ProviderSnapshot("claude", "Claude Code", LocalUsage(State.OK), q)
+
+
+def test_ring_focus_picks_the_chosen_kind():
+    import time as _t
+    now = _t.time()
+    snaps = [_focus_snap(now)]
+    assert viewmodel.ring(snaps, now)["remaining"] == 33  # lowest
+    assert viewmodel.ring(snaps, now, "5h")["remaining"] == 99
+    assert viewmodel.ring(snaps, now, "weekly")["remaining"] == 33
+    limits = viewmodel.limits_view(snaps, now)
+    assert viewmodel.chosen_ring(limits, "claude", focus="5h")["remaining"] == 99
+    assert viewmodel.pick(limits[0]["windows"], "weekly")["label"] == viewmodel.tr_label("Weekly")
+
+
+def test_per_model_limit_is_a_sub_row_of_its_general_one():
+    import time as _t
+    now = _t.time()
+    rows = viewmodel.limits_view([_focus_snap(now)], now)[0]["windows"]
+    assert "sub" not in rows[1] and rows[2]["sub"] == "Fable" and rows[2]["sameReset"] is True

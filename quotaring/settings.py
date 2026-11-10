@@ -9,6 +9,7 @@ from . import paths
 from .jsonstore import read_json, write_json
 
 PROVIDER_IDS = ("claude", "codex", "antigravity")
+RING_FOCUS = ("auto", "5h", "weekly")
 
 
 @dataclass
@@ -21,6 +22,7 @@ class Settings:
     accent: str = "slate"  # slate | ink | amber: accent and app-icon colour
     start_at_login: bool = False
     show_remaining: bool = True  # limits as what is left (else as what is used)
+    ring_focus: str = "auto"  # auto | 5h | weekly: the limit a ring's number and the tray show
     pinned: dict = field(default_factory=dict)  # provider id -> limit label shown on its ring
     tray_provider: str = ""  # provider whose limit the tray ring shows ("" = the tightest of all)
     tray_label: str = ""  # that provider's model or limit shown in the tray ("" = its pinned or tightest)
@@ -51,6 +53,8 @@ class Settings:
             self.language = "system"
         if self.theme not in ("system", "light", "dark"):
             self.theme = "system"
+        if self.ring_focus not in RING_FOCUS:
+            self.ring_focus = "auto"
         if self.accent not in ("slate", "ink", "amber"):
             self.accent = "slate"
         self.pinned = {k: v for k, v in self.pinned.items() if k in PROVIDER_IDS and isinstance(v, str)}

@@ -115,3 +115,27 @@ def test_rate_limit_windows_by_limit_id_and_bad_values():
     w, _ = windows_from_rate_limits(payload)
     assert len(w) == 1
     assert w[0].used_percent == 100.0 and w[0].resets_at is None
+
+
+def test_thirty_day_window_is_monthly_not_weekly():
+    payload = {"rateLimits": {"primary": {"usedPercent": 0, "windowDurationMins": 43200, "resetsAt": 1900000000}}}
+    w, _plan = windows_from_rate_limits(payload)
+    assert [x.label for x in w] == ["Monthly"]
+
+
+def test_locate_codex_falls_back_to_known_installs(tmp_path, monkeypatch):
+    from quotaring.providers import codex as cx
+    exe = tmp_path / "codex"
+    exe.write_text("")
+    monkeypatch.setattr(cx, "find_executable", lambda c: None)
+    monkeypatch.setattr(cx, "codex_candidates", lambda: [tmp_path / "missing", exe])
+    assert cx.locate_codex("codex") == str(exe)
+    assert cx.locate_codex("/custom/codex") is None  # a user-set command is not second-guessed
+
+
+def test_codex_candidates_follow_codex_home(tmp_path, monkeypatch):
+    from quotaring.providers import codex as cx
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    names = [str(p) for p in cx.codex_candidates()]
+    assert any(n.startswith(str(tmp_path / "packages" / "standalone" / "current")) for n in names)
+    assert any(n.startswith(str(tmp_path / "plugins" / ".plugin-appserver")) for n in names)

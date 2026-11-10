@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Settings → Appearance: choose which limit the rings' number and the tray show: the lowest
+  (as before), always the 5-hour one, or always the weekly one.
+
+### Fixed
+- Claude's card fell back to a single ring once Claude added a per-model limit
+  ("Weekly · Fable"). Rings now always show the general 5-hour and weekly limits; per-model
+  limits are listed under them as sub-rows, whatever order the provider reports them in.
+- Antigravity: each model row lists both its 5-hour and weekly limit, not only the tighter one.
+- Codex was not found when it came with the ChatGPT or Codex desktop app, or from the official
+  standalone installer, outside PATH. The known install locations on Linux and Windows are
+  now searched.
+- Codex Free's 30-day limit was labelled "Weekly"; it is now "Monthly".
+
 ## [0.3.2] - 2026-11-06
 
 ### Added

@@ -68,6 +68,16 @@ ColumnLayout {
             label: win.t.remaining
             Toggle { checked: !!win.draft.show_remaining; onToggled: v => win.set("show_remaining", v) }
         }
+        Row2 {
+            label: win.t.ringFocus
+            hint: win.t.ringFocusHint
+            Segmented {
+                objectName: "ringFocus"
+                options: [["auto", win.t.focusAuto], ["5h", win.t.focus5h], ["weekly", win.t.focusWeekly]]
+                value: win.draft.ring_focus || "auto"
+                onPicked: v => win.set("ring_focus", v)
+            }
+        }
     }
 
     Section {

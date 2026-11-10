@@ -146,7 +146,7 @@ def test_prefs_round_trip(app, settings):
     backend.setPref("showRemaining", False)
     backend.setPref("window", {"x": 1})  # unknown keys are ignored
     assert settings.show_remaining is False
-    assert backend.prefs == {"showRemaining": False, "pinned": {}, "trayProvider": "", "trayLabel": "", "order": []}
+    assert backend.prefs == {"showRemaining": False, "ringFocus": "auto", "pinned": {}, "trayProvider": "", "trayLabel": "", "order": []}
     assert len(saved) == 1
 
 

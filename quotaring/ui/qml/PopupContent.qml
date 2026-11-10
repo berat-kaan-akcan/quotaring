@@ -411,11 +411,25 @@ Item {
             for (const x of w) if (!x.dim && (!t || x.remaining < t.remaining)) t = x;
             return t || first;
         }
+        // The limit the middle number shows when none is hovered or pinned: the kind chosen in
+        // Settings (5 hours, weekly) when there is one, else the tightest (viewmodel.pick).
+        function focusPick(list) {
+            const focus = backend.prefs.ringFocus || "auto";
+            if (focus !== "auto")
+                for (const x of list) if (x.kind === focus && !x.dim) return x;
+            let t = null;
+            for (const x of list) if (!x.dim && (!t || (x.limited && !t.limited)
+                || (x.limited === t.limited && x.remaining < t.remaining))) t = x;
+            return t || (list.length ? list[0] : null);
+        }
+        readonly property var focused: focusPick(w)
         readonly property string level: tight ? T.levelOf(tight.remaining, tight.limited) : "muted"
         readonly property color tone: level === "bad" ? popup.c.bad : level === "warn" ? popup.c.warn : modelData.color
 
-        // More limits than two rings (Antigravity: one per model): one ring for the chosen limit.
-        readonly property bool multi: w.length > 2
+        // Per-model rows (Antigravity): one ring pair for the chosen model. Other cards keep their
+        // first two limits (5 hours, weekly) on the rings; extra ones (Claude's "Weekly · Fable")
+        // are listed below them.
+        readonly property bool multi: w.some(x => !!x.pair)
         readonly property int tightIndex: w.indexOf(tight)
         // A clicked row stays on the ring (saved in settings); click it again to release it.
         readonly property int pinnedIndex: {
@@ -560,7 +574,8 @@ Item {
                 textColor: !showing || T.levelOf(showing.remaining, showing.limited) === "ok" ? popup.c.text : card.toneOf(showing)
                 subColor: popup.c.muted
                 // The middle follows the highlighted ring, else shows the tightest limit.
-                readonly property var showing: card.multi ? (card.hoverPair || card.ringWindow) : (card.litWindow || card.tight)
+                readonly property var showing: card.multi ? (card.hoverPair || card.focusPick(card.ringPair))
+                    : (card.litWindow || card.focused)
                 centerText: !showing ? "—" : showing.limited ? "0" : T.pct(popup.v, card.shown(showing))
                 // Which limit the number is ("5 hours", "Weekly"); a model card names the model below.
                 label: !showing ? "" : card.hoverPair ? card.hoverPair.short : card.multi ? showing.short : showing.label
@@ -633,6 +648,9 @@ Item {
                     required property int index
                     readonly property bool pinned: card.pinnedIndex === index
                     readonly property bool onRing: card.multi ? card.ringWindow === modelData : index < 2
+                    // A per-model limit ("Weekly · Fable") under its general one: just the model,
+                    // and its reset only when it differs.
+                    readonly property bool sub: !card.multi && !!modelData.sub
                     Layout.fillWidth: true
                     Layout.leftMargin: -6
                     Layout.rightMargin: -6
@@ -663,7 +681,7 @@ Item {
                             Text {
                                 visible: !card.multi  // per-model rows are named in full
                                 Layout.preferredWidth: 18
-                                text: row.modelData.tag
+                                text: row.sub ? "" : row.modelData.tag
                                 color: !row.onRing ? popup.c.muted
                                     : card.multi || row.index === 0 ? ring.outerColor : ring.innerColor
                                 font.pointSize: 8
@@ -678,7 +696,14 @@ Item {
                                     && backend.prefs.trayLabel === row.modelData.label
                                 onPicked: backend.setTray(card.modelData.id, row.modelData.label)
                             }
-                            Text { text: row.modelData.label; textFormat: Text.PlainText; color: popup.c.text; font.pointSize: 9; Layout.fillWidth: true; elide: Text.ElideRight }
+                            Text {
+                                text: row.sub ? "↳ " + row.modelData.sub : row.modelData.label
+                                textFormat: Text.PlainText
+                                color: row.sub ? popup.c.muted : popup.c.text
+                                font.pointSize: row.sub ? 8.5 : 9
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
                             Text {
                                 text: row.modelData.limited ? "!" : T.pct(popup.v, card.shown(row.modelData))
                                 color: row.modelData.limited ? popup.c.bad : popup.c.text
@@ -690,7 +715,11 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             Layout.leftMargin: card.multi ? 0 : 23
-                            text: row.modelData.reset
+                            visible: !(row.sub && row.modelData.sameReset)
+                            // A model row lists both of its limits (5 hours, weekly), one per line.
+                            text: (row.modelData.pair || []).length > 1
+                                ? row.modelData.pair.map(p => p.tag + " " + (p.limited ? "!" : T.pct(popup.v, card.shown(p))) + " · " + p.reset).join("\n")
+                                : row.modelData.reset
                             wrapMode: Text.WordWrap
                             font.pointSize: 7.5
                             color: popup.c.muted
