@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-10
+
 ### Added
 - Settings → Appearance: choose which limit the rings' number and the tray show: the lowest
   (as before), always the 5-hour one, or always the weekly one.
@@ -122,7 +124,8 @@ First public release.
   installer and zip. The Linux builds use the system's `libstdc++`: the build machine's older
   copy kept newer Mesa drivers (Arch, CachyOS) from loading, so the app could not start.
 
-[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.2.0...v0.3.0
