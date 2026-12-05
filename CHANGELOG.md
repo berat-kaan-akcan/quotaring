@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-05
+
 ### Fixed
 - Claude: after an early weekly reset (a free or promotional reset), the weekly ring stayed at
   0 % left until the old reset time, because the last "limit reached" response in the local
@@ -141,7 +143,8 @@ First public release.
   installer and zip. The Linux builds use the system's `libstdc++`: the build machine's older
   copy kept newer Mesa drivers (Arch, CachyOS) from loading, so the app could not start.
 
-[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.0...v0.3.1
