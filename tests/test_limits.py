@@ -66,6 +66,24 @@ def test_apply_limit_hit_overrides_polled_and_failed_quota():
     assert not failed.windows[0].active_limit(NOW + 901)
 
 
+def test_early_reset_wins_over_an_old_rejection():
+    """A free or promotional weekly reset: the rejection said 'until Tuesday', the usage query
+    now shows a fresh window. The fresh window is shown, not 100 % used."""
+    hit = [NOW - 3600, "seven_day", NOW + 7200]
+    moved = Quota(State.OK, [QuotaWindow("seven_day", "Weekly", 3.0, NOW + 6 * 86400, 10080)], updated_at=NOW)
+    assert apply_limit_hit(moved, hit, NOW) is moved
+    # Same reset time kept, but the poll after the hit reads well below the limit.
+    cleared = Quota(State.OK, [QuotaWindow("seven_day", "Weekly", 0.0, NOW + 7200, 10080)], updated_at=NOW)
+    assert apply_limit_hit(cleared, hit, NOW) is cleared
+    # A poll that lags right after the hit, or one from before it, does not lift it.
+    lagging = Quota(State.OK, [QuotaWindow("seven_day", "Weekly", 0.0, NOW + 7200, 10080)], updated_at=NOW - 3590)
+    assert apply_limit_hit(lagging, hit, NOW).windows[0].limited
+    near = Quota(State.OK, [QuotaWindow("seven_day", "Weekly", 97.0, NOW + 7200, 10080)], updated_at=NOW)
+    assert apply_limit_hit(near, hit, NOW).windows[0].used_percent == 100.0
+    stale = Quota(State.STALE, [QuotaWindow("seven_day", "Weekly", 0.0, NOW + 7200, 10080)], updated_at=NOW)
+    assert apply_limit_hit(stale, hit, NOW).windows[0].limited
+
+
 class Fake(Provider):
     id = "claude"
     name = "Claude Code"

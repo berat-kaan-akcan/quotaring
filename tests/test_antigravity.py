@@ -75,8 +75,8 @@ def test_protowire_roundtrip_and_errors():
 
 
 def test_parse_generation_fields():
-    model, comps, steps = parse_generation(generation(1000, 300, cr=5000, cw=7, think=200, steps=(3, 4)))
-    assert model == "gemini-test"
+    model, comps, steps, display = parse_generation(generation(1000, 300, cr=5000, cw=7, think=200, steps=(3, 4)))
+    assert model == "gemini-test" and display is None
     assert comps == [1000, 300, 5000, 7, 200]
     assert steps == [3, 4]
 
@@ -354,3 +354,70 @@ def test_only_this_users_processes_are_trusted(monkeypatch, tmp_path):
     monkeypatch.setattr(antigravity.Path, "stat", lambda self, **kw: type("S", (), {
         "st_uid": os.getuid() if self == mine else os.getuid() + 1})() if self in (mine, theirs) else real_stat(self, **kw))
     assert antigravity.own_cmdlines() == [["/x/agy", "--hub-port=1", "--csrf_token=t", ""]]
+
+
+def test_families_keep_named_variants_and_follow_server_levels():
+    from quotaring.providers.antigravity import _family, model_families
+    assert _family("Claude Opus 5.5 (High)") == "Claude Opus 5.5"
+    assert _family("Claude Opus 4.6 (Thinking)") == "Claude Opus 4.6"
+    assert _family("Orchestrator (Neon)") == "Orchestrator (Neon)"  # a model, not a thinking level
+    status = {"userStatus": {"cascadeModelConfigData": {
+        "clientModelConfigs": [{"label": "Gemini 9 Iron (Turbo)"}, {"label": "Gemini 9 Iron (Calm)"},
+                               {"label": "Orchestrator (Neon)"}, {"label": "Orchestrator (Carbon)"}],
+        "groupedModels": {"gemini-9-iron": {"displayName": "Gemini 9 Iron", "supportedThinkingLevels": [
+            {"thinkingSuffix": "turbo", "thinkingDisplayName": "Turbo"}, {"thinkingSuffix": "calm"}]}}}}}
+    assert model_families(status) == ["Gemini 9 Iron", "Orchestrator (Neon)", "Orchestrator (Carbon)"]
+
+
+def test_orchestrators_matched_to_their_group():
+    from quotaring.providers.antigravity import group_models, parse_quota_summary
+    summary = {"response": {"groups": [{"displayName": "Gemini Models",
+        "description": "Models within this group: Gemini 4 Neon, Orchestrator (Neon), Orchestrator (Carbon)",
+        "buckets": [{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 1}]}]}}
+    models = group_models(["Gemini 4 Neon", "Orchestrator (Neon)", "Orchestrator (Carbon)"], summary,
+                          parse_quota_summary(summary))
+    assert [m["name"] for m in models] == ["Gemini 4 Neon", "Orchestrator (Neon)", "Orchestrator (Carbon)"]
+
+
+def test_csrf_token_from_environment():
+    from quotaring.providers.antigravity import CSRF_ENV, _env_token, _needs_env, _server_args
+    argv = ["/home/u/.gemini/bin/agy", "--hub", "--hub-port=35303", "--app_data_dir=antigravity"]
+    assert _needs_env(argv) and _server_args(argv) is None
+    assert _server_args(argv + [f"{CSRF_ENV}=tok"]) == (35303, "tok")
+    assert not _needs_env(argv + ["--csrf_token=x"]) and not _needs_env(["/usr/bin/python", "--hub-port=1"])
+    assert _env_token(b"PATH=/bin\0" + CSRF_ENV.encode() + b"=abc\0HOME=/h") == "abc"
+    assert _env_token(b"PATH=/bin") is None
+
+
+def test_linux_reads_only_the_hubs_environment(monkeypatch, tmp_path):
+    import sys
+    from quotaring.providers import antigravity
+    if not sys.platform.startswith("linux"):
+        return
+    hub, other = tmp_path / "100", tmp_path / "200"
+    for d, cmd in ((hub, b"/x/agy\0--hub\0--hub-port=7\0"), (other, b"/usr/bin/vim\0f\0")):
+        d.mkdir()
+        (d / "cmdline").write_bytes(cmd)
+        (d / "environ").write_bytes(b"ANTIGRAVITY_SERVER_CSRF_TOKEN=secret\0")
+    real_glob = antigravity.Path.glob
+    monkeypatch.setattr(antigravity.Path, "glob",
+                        lambda self, pat: [hub, other] if str(self) == "/proc" else real_glob(self, pat))
+    read = []
+    real_read = antigravity.Path.read_bytes
+    monkeypatch.setattr(antigravity.Path, "read_bytes", lambda self: read.append(self.name + self.parent.name) or real_read(self))
+    assert [s for s in map(antigravity._server_args, antigravity.own_cmdlines()) if s] == [(7, "secret")]
+    assert "environ200" not in read
+
+
+def test_display_names_from_recorded_responses(settings, tmp_path):
+    def gen(model, display):
+        g = generation(10, 5, model=model)
+        chat = pw.parse(g)  # append field 21 to the chat message
+        return f_bytes(1, pw.first(chat, 1) + f_bytes(21, display)) + g[len(f_bytes(1, pw.first(chat, 1))):]
+    make_db(tmp_path / "root" / "conversations" / "c.db",
+            [gen(b"gemini-4-neon", b"Gemini 4 Neon (Medium)"), gen(b"gemini-4-neon", b"Gemini 4 Neon (High)"),
+             gen(b"gemini-pro-default", b"Gemini 3.1 Pro (High)"), generation(1, 1, model=b"gemini-x-n")],
+            steps={0: int(NOW) - 60})
+    p = AntigravityProvider(settings, roots=[tmp_path / "root"])
+    loc = p.collect_local(NOW)
+    assert loc.names == {"gemini-4-neon": "Gemini 4 Neon", "gemini-pro-default": "Gemini 3.1 Pro"}

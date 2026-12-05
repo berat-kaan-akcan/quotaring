@@ -76,18 +76,35 @@ def latest_limit_hit(states: FileStates) -> list | None:
     return max(hits, key=lambda h: h[0]) if hits else None
 
 
+HIT_RESET_SLACK = 1800  # a polled reset this far from the rejection's reset is another window
+POLL_LAG = 120  # a poll this long after the rejection is past any server-side lag
+POLL_CLEARED_BELOW = 90.0  # ... and when it reads below this, the limit was lifted
+
+
+def hit_superseded(quota: Quota, w: QuotaWindow, hit_ts: float, reset: float) -> bool:
+    """The usage query has moved on since the rejection: the window was reset early (a free
+    or promotional reset) or a new one began, so the polled value is the truth again."""
+    if w.resets_at is not None and abs(w.resets_at - reset) > HIT_RESET_SLACK:
+        return True
+    return (quota.state == State.OK and quota.updated_at is not None
+            and quota.updated_at > hit_ts + POLL_LAG and w.used_percent < POLL_CLEARED_BELOW)
+
+
 def apply_limit_hit(quota: Quota, hit: list | None, now: float) -> Quota:
     """A rejected request is newer evidence than a polled percentage: show that limit as
-    reached until its reset, even when the usage query lags, fails or is stale."""
+    reached until its reset, even when the usage query lags, fails or is stale. A later poll
+    that shows the window was reset early wins."""
     if not hit or hit[2] <= now:
         return quota
     if quota.state not in (State.OK, State.STALE, State.UNAVAILABLE, State.RATE_LIMITED, State.PENDING):
         return quota
-    _ts, kind, reset = hit
+    ts, kind, reset = hit
     label, minutes = LIMIT_WINDOWS.get(kind, (kind, None))
     windows = list(quota.windows) if quota.state in (State.OK, State.STALE) else []
     for i, w in enumerate(windows):
         if w.key == kind:
+            if hit_superseded(quota, w, ts, reset):
+                return quota
             windows[i] = replace(w, used_percent=100.0, resets_at=reset, limited=True)
             break
     else:

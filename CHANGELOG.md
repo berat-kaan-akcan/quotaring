@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Claude: after an early weekly reset (a free or promotional reset), the weekly ring stayed at
+  0 % left until the old reset time, because the last "limit reached" response in the local
+  log outranked the usage query. A later query that shows a new window or usage well below
+  the limit now wins.
+- Antigravity: newer builds pass the language server's CSRF token in its environment instead
+  of its command line, so the live limits (per group, 5-hour and weekly) were never read and
+  only the IDE's partial cache was shown. The token is now read from the hub process's
+  environment too (Linux, macOS, Windows), and only from that process.
+- Antigravity: models whose name ends in parentheses that are not a thinking level
+  ("Orchestrator (Neon)", "Orchestrator (Carbon)") were merged into one row. Only thinking
+  levels are cut now, including the ones the server declares for its models.
+- Antigravity token usage shows each model under the name Antigravity itself uses
+  ("Gemini 4 Neon", "Gemini 3.1 Pro") instead of a name guessed from its internal id, so
+  new and renamed models need no update. Ids without a recorded name no longer lose unknown
+  words ("gemini-4-neon" was shown as "Gemini 4").
+
 ## [0.3.3] - 2026-11-10
 
 ### Added

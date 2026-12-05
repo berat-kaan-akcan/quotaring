@@ -65,6 +65,17 @@ def test_model_name():
     assert viewmodel.model_name("gemini-3.8-flash-n") == "Gemini 3.8 Flash"
     assert viewmodel.model_name("gemini-4-argon-trial") == "Gemini 4 Argon"
     assert viewmodel.model_name("gemini-pro-default") == "Gemini Pro"
+    assert viewmodel.model_name("gemini-4-neon") == "Gemini 4 Neon"  # a new name needs no list
+    assert viewmodel.model_name("gemini-4-hydrogen-tiered-high") == "Gemini 4 Hydrogen"
+    assert viewmodel.model_name("gemini-4-argon-e") == "Gemini 4 Argon"
+
+
+def test_tokens_view_prefers_provider_display_names():
+    snap_ = ProviderSnapshot("antigravity", "Antigravity", LocalUsage(State.OK, aggregate(
+        [UsageEvent(NOW - 60, "gemini-pro-default", Tokens(input=10))], NOW),
+        names={"gemini-pro-default": "Gemini 3.1 Pro"}), Quota(State.OK))
+    rows = viewmodel.tokens_view([snap_], NOW)["data"]["antigravity"]["periods"]["today"]["models"]
+    assert [r["name"] for r in rows] == ["Gemini 3.1 Pro"]
 
 
 def test_cost_at_api_prices():

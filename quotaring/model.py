@@ -96,6 +96,7 @@ class LocalUsage:
     files: int = 0
     updated_at: float | None = None
     daily: list = field(default_factory=list)  # [[YYYY-MM-DD, total tokens], ...] oldest first
+    names: dict = field(default_factory=dict)  # model id -> the provider's own display name
 
     def period(self, key: str) -> PeriodUsage | None:
         return next((p for p in self.periods if p.key == key), None)
@@ -110,6 +111,7 @@ class LocalUsage:
             "files": self.files,
             "updated_at": self.updated_at,
             "daily": self.daily,
+            "names": self.names,
         }
 
     @classmethod
@@ -123,6 +125,8 @@ class LocalUsage:
             files=int(d.get("files") or 0),
             updated_at=d.get("updated_at"),
             daily=[[str(x[0]), int(x[1])] for x in d.get("daily") or [] if isinstance(x, list) and len(x) == 2],
+            names={str(k): str(v) for k, v in (d.get("names") or {}).items()}
+            if isinstance(d.get("names"), dict) else {},
         )
 
 

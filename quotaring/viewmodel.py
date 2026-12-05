@@ -23,15 +23,20 @@ MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 CHART_DAYS = 7
 
 
-GEMINI_WORDS = {"flash", "pro", "argon", "lite", "ultra", "nano"}
+# Variant and thinking-level tags in model ids; any other word is part of the model's name, so
+# new model names ("gemini-4-neon") need no list.
+VARIANT_TAGS = {"default", "trial", "tiered", "preview", "exp", "experimental", "latest",
+                "minimal", "low", "medium", "high", "xhigh", "max", "thinking"}
 
 
 def model_name(model: str) -> str:
     """'claude-opus-5-5' -> 'Opus 5.5', 'gemini-3.8-flash-n' -> 'Gemini 3.8 Flash',
-    'gpt-5.5-codex' -> 'GPT-5.5-Codex'; others unchanged."""
+    'gpt-5.5-codex' -> 'GPT-5.5-Codex'; others unchanged. A provider's own display name for
+    the id (LocalUsage.names) is preferred over this where there is one."""
     if model.startswith("gemini-"):
-        # Antigravity tags variants ("-n", "-trial", "-default"); they are one model to the user.
-        keep = [p for p in model[7:].split("-") if re.fullmatch(r"\d+(\.\d+)*", p) or p in GEMINI_WORDS]
+        # Antigravity tags variants ("-n", "-e", "-trial", "-default"); they are one model to the user.
+        keep = [p for p in model[7:].split("-")
+                if re.fullmatch(r"\d+(\.\d+)*", p) or (len(p) > 1 and p.isalpha() and p not in VARIANT_TAGS)]
         return " ".join(["Gemini"] + [p.capitalize() for p in keep])
     if model.startswith("gpt-"):
         return "GPT-" + "-".join(p if p[:1].isdigit() else p.capitalize() for p in model[4:].split("-"))
@@ -257,7 +262,8 @@ def tokens_view(snaps, now: float) -> dict:
                     usd = pricing.cost(m, t)
                     unpriced |= usd is None and t.total > 0
                     spent += usd or 0.0
-                    row = models.setdefault((model_name(m), s.provider_id, pname), [Tokens(), 0.0, True])
+                    shown = s.local.names.get(m) or model_name(m)
+                    row = models.setdefault((shown, s.provider_id, pname), [Tokens(), 0.0, True])
                     row[0].add(t)
                     row[1] += usd or 0.0
                     row[2] &= usd is not None

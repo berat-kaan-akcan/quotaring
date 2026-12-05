@@ -19,13 +19,17 @@ The same table holds the account's OAuth token and the record holds name and ema
 is read or kept — the query selects this one key and only the fields above are decoded.
 
 That cache only has one value per model. While Antigravity runs, its `agy --hub` language
-server answers on 127.0.0.1 (port and CSRF token are on its command line); its
+server answers on 127.0.0.1 (port on its command line; CSRF token on its command line in older
+builds, in its ANTIGRAVITY_SERVER_CSRF_TOKEN environment variable in newer ones); its
 RetrieveUserQuotaSummary reply is what the "View Usage" panel shows: groups ("Gemini Models",
 "Claude and GPT models", "Gemini 4 Argon") of buckets {window: "5h" | "weekly",
 remainingFraction, resetTime}. That is preferred; the IDE cache is the fallback. Its
-GetUserStatus reply lists the models (only their labels are read); each is matched to its group
-through the group's name or its "Models within this group: Claude Opus, ..." description, so the
-popup can show models one by one while the limits stay one per group.
+GetUserStatus reply lists the models (their labels and the thinking levels of grouped models
+are read); each is matched to its group through the group's name or its "Models within this
+group: Claude Opus, ..." description, so the popup can show models one by one while the limits
+stay one per group. Model names always come from the server, so renamed or new models show up
+on the next refresh without a code change.
+
 """
 
 from __future__ import annotations
@@ -49,7 +53,11 @@ from ..model import LocalUsage, Quota, QuotaWindow, State, Tokens, UsageEvent
 from .base import Provider
 
 log = logging.getLogger(__name__)
-SCAN_VERSION = 1
+SCAN_VERSION = 2  # 2: also records the display name of each response
+CSRF_ENV = "ANTIGRAVITY_SERVER_CSRF_TOKEN"
+# Thinking levels Antigravity appends to a model's label: "Claude Opus 5.5 (High)". Anything else
+# in parentheses is part of the name ("Orchestrator (Neon)"). The server adds its own levels.
+LEVELS = {"minimal", "low", "medium", "high", "xhigh", "extra high", "max", "thinking", "none"}
 USER_STATUS_KEY = "antigravityUnifiedStateSync.userStatus"
 # The IDE refreshes the cache while it runs; older than this, the values are shown as stale.
 QUOTA_STALE_AFTER = 6 * 3600
@@ -97,8 +105,8 @@ def _text(v) -> str | None:
     return None
 
 
-def parse_generation(blob) -> tuple[str, list[int], list[int]] | None:
-    """Return (model, [input, output, cache_read, cache_write, reasoning], step_indices)."""
+def parse_generation(blob) -> tuple[str, list[int], list[int], str | None] | None:
+    """Return (model, [input, output, cache_read, cache_write, reasoning], step_indices, display name)."""
     if not isinstance(blob, (bytes, bytearray)) or not blob:
         return None
     try:
@@ -120,12 +128,13 @@ def parse_generation(blob) -> tuple[str, list[int], list[int]] | None:
     comps = [num(2), num(3), num(5), num(4), num(9)]
     if not any(comps):
         return None
-    model = _text(pw.first(chat, 19)) or _text(pw.first(chat, 21)) or "unknown"
-    return model, comps, steps
+    display = _text(pw.first(chat, 21))
+    model = _text(pw.first(chat, 19)) or display or "unknown"
+    return model, comps, steps, display
 
 
 def read_conversation(path: Path) -> list[list]:
-    """Return [[ts|None, model, input, output, cache_read, cache_write, reasoning], ...]."""
+    """Return [[ts|None, model, input, output, cache_read, cache_write, reasoning, display|None], ...]."""
     con = connect_ro(path)
     try:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -142,9 +151,9 @@ def read_conversation(path: Path) -> list[list]:
             parsed = parse_generation(data)
             if not parsed:
                 continue
-            model, comps, steps = parsed
+            model, comps, steps, display = parsed
             times = [step_times[s] for s in steps if s in step_times]
-            out.append([min(times) if times else None, model, *comps])
+            out.append([min(times) if times else None, model, *comps, display])
         return out
     finally:
         con.close()
@@ -174,9 +183,25 @@ def read_user_status(db: Path) -> bytes | None:
     return None
 
 
-def _family(label: str) -> str:
-    """'Claude Opus 5.5 (High)' -> 'Claude Opus 5.5': variants of one model share a quota."""
-    return re.sub(r"\s*\([^)]*\)\s*$", "", label).strip() or label
+def _family(label: str, levels=frozenset()) -> str:
+    """'Claude Opus 5.5 (High)' -> 'Claude Opus 5.5': thinking levels of one model share a quota.
+    'Orchestrator (Neon)' stays: only a known level is cut, so distinct models are not merged."""
+    m = re.match(r"(.*?)\s*\(([^()]*)\)\s*$", label)
+    if m and m.group(1) and m.group(2).strip().lower() in LEVELS | levels:
+        return m.group(1).strip()
+    return label.strip() or label
+
+
+def display_names(rows) -> dict[str, str]:
+    """Model id -> the name Antigravity shows for it ('gemini-4-neon' -> 'Gemini 4 Neon'), the
+    most frequent one per id. Taken from the recorded responses, so new models need no table."""
+    counts: dict[str, dict[str, int]] = {}
+    for r in rows:
+        if len(r) > 7 and isinstance(r[7], str) and r[7]:
+            fam = _plain(_family(r[7]))
+            per = counts.setdefault(r[1], {})
+            per[fam] = per.get(fam, 0) + 1
+    return {m: max(per, key=per.get) for m, per in counts.items()}
 
 
 def parse_user_status(blob: bytes) -> tuple[list[QuotaWindow], str | None]:
@@ -216,13 +241,32 @@ def parse_user_status(blob: bytes) -> tuple[list[QuotaWindow], str | None]:
     return windows, plan
 
 
+def _is_server(exe: str) -> bool:
+    return bool(re.match(r"(agy|language_server)", os.path.basename(exe), re.IGNORECASE))
+
+
 def _server_args(argv: list[str]) -> tuple[int, str] | None:
-    """(port, csrf token) from an `agy --hub` command line, else None."""
-    if not argv or not re.match(r"(agy|language_server)", os.path.basename(argv[0])):
+    """(port, csrf token) from an `agy --hub` command line, else None. The token may also be a
+    trailing `ANTIGRAVITY_SERVER_CSRF_TOKEN=...` entry: its environment, added by own_cmdlines."""
+    if not argv or not _is_server(argv[0]):
         return None
     opts = dict(a[2:].split("=", 1) for a in argv[1:] if a.startswith("--") and "=" in a)
-    port, token = opts.get("hub-port", ""), opts.get("csrf_token", "")
+    env = next((a.split("=", 1)[1] for a in argv[1:] if a.startswith(CSRF_ENV + "=")), "")
+    port, token = opts.get("hub-port", ""), opts.get("csrf_token", "") or env
     return (int(port), token) if port.isdigit() and token else None
+
+
+def _needs_env(argv: list[str]) -> bool:
+    """A hub whose command line has its port but not its token (newer builds)."""
+    return (bool(argv) and _is_server(argv[0]) and any(a.startswith("--hub-port=") for a in argv)
+            and not any(a.startswith("--csrf_token=") for a in argv))
+
+
+def _env_token(environ: bytes) -> str | None:
+    for item in environ.split(b"\0"):
+        if item.startswith(CSRF_ENV.encode() + b"="):
+            return item.split(b"=", 1)[1].decode("utf-8", "replace") or None
+    return None
 
 
 def running_servers() -> list[tuple[int, str]]:
@@ -240,7 +284,12 @@ def own_cmdlines() -> list[list[str]]:
             try:
                 if d.stat().st_uid != uid:
                     continue
-                cmdlines.append((d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0"))
+                argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+                if _needs_env(argv):  # only the hub's environment is read, nobody else's
+                    token = _env_token((d / "environ").read_bytes())
+                    if token:
+                        argv.append(f"{CSRF_ENV}={token}")
+                cmdlines.append(argv)
             except OSError:
                 continue  # exited meanwhile
     elif sys.platform == "darwin":
@@ -250,9 +299,33 @@ def own_cmdlines() -> list[list[str]]:
         except (OSError, subprocess.SubprocessError):
             return []
         cmdlines = [line.split() for line in out.splitlines()]
+        if any(_needs_env(a) for a in cmdlines):
+            cmdlines = _mac_with_env(cmdlines)
     elif sys.platform == "win32":
         cmdlines = _win_cmdlines()
     return cmdlines
+
+
+def _mac_with_env(cmdlines: list[list[str]]) -> list[list[str]]:
+    """macOS: `ps -E` appends a process's environment to its command; keep only the token."""
+    out = []
+    for argv in cmdlines:
+        if not _needs_env(argv):
+            out.append(argv)
+            continue
+        found: list[str] = []
+        try:
+            lines = subprocess.run(["ps", "-U", str(os.getuid()), "-ww", "-E", "-o", "pid=,command="],
+                                   capture_output=True, text=True, timeout=5, check=False).stdout.splitlines()
+        except (OSError, subprocess.SubprocessError):
+            lines = []
+        for line in lines:
+            words = line.split()
+            if words[1:len(argv) + 1] == argv:
+                found = [w for w in words if w.startswith(CSRF_ENV + "=")]
+                break
+        out.append(argv + found[:1])
+    return out
 
 
 def _win_cmdlines() -> list[list[str]]:
@@ -314,11 +387,58 @@ def _win_cmdlines() -> list[list[str]]:
             argc = ctypes.c_int()
             argv = sh.CommandLineToArgvW(text, ctypes.byref(argc))
             if argv:
-                out.append([argv[i] for i in range(argc.value)])
+                args = [argv[i] for i in range(argc.value)]
                 k32.LocalFree(argv)
+                if _needs_env(args):
+                    token = _win_env_token(pid, k32, nt)
+                    if token:
+                        args.append(f"{CSRF_ENV}={token}")
+                out.append(args)
         finally:
             k32.CloseHandle(h)
     return out
+
+
+def _win_env_token(pid: int, k32, nt) -> str | None:
+    """Windows: the CSRF token from one of this user's hub processes' environment block
+    (PEB -> ProcessParameters -> Environment). 64-bit only; None on any failure."""
+    import ctypes
+    from ctypes import wintypes as wt
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        return None
+    query_limited, vm_read, basic_info = 0x1000, 0x0010, 0
+    k32.ReadProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+                                      ctypes.POINTER(ctypes.c_size_t)]
+    h = k32.OpenProcess(query_limited | vm_read, False, pid)
+    if not h:
+        return None
+    try:
+        def read(addr: int, size: int) -> bytes | None:
+            buf, got = ctypes.create_string_buffer(size), ctypes.c_size_t()
+            ok = k32.ReadProcessMemory(h, ctypes.c_void_p(addr), buf, size, ctypes.byref(got))
+            return buf.raw[:got.value] if ok and got.value == size else None
+
+        pbi, n = ctypes.create_string_buffer(48), wt.ULONG()
+        if nt.NtQueryInformationProcess(h, basic_info, pbi, 48, ctypes.byref(n)) != 0:
+            return None
+        peb = struct.unpack_from("<Q", pbi.raw, 8)[0]  # PROCESS_BASIC_INFORMATION.PebBaseAddress
+        raw = read(peb + 0x20, 8)  # PEB.ProcessParameters
+        if not raw:
+            return None
+        params = struct.unpack("<Q", raw)[0]
+        env_ptr, env_size = read(params + 0x80, 8), read(params + 0x3F0, 8)  # Environment, EnvironmentSize
+        if not env_ptr or not env_size:
+            return None
+        size = struct.unpack("<Q", env_size)[0]
+        if not 0 < size <= 1 << 20:
+            return None
+        block = read(struct.unpack("<Q", env_ptr)[0], size)
+        if not block:
+            return None
+        text = block.decode("utf-16-le", "replace")
+        return _env_token(text.encode("utf-8"))
+    finally:
+        k32.CloseHandle(h)
 
 
 def fetch(port: int, token: str, path: str) -> dict:
@@ -370,14 +490,30 @@ def parse_quota_summary(data: dict) -> list[QuotaWindow]:
     return windows
 
 
+def _server_levels(data: dict) -> frozenset:
+    """Thinking-level names the server declares for its grouped models ('Low', 'XHigh', ...)."""
+    grouped = data.get("groupedModels") if isinstance(data, dict) else None
+    levels = set()
+    for g in grouped.values() if isinstance(grouped, dict) else []:
+        for lv in (g.get("supportedThinkingLevels") if isinstance(g, dict) else None) or []:
+            for k in ("thinkingSuffix", "thinkingDisplayName"):
+                v = lv.get(k) if isinstance(lv, dict) else None
+                if isinstance(v, str) and v.strip():
+                    levels.add(v.strip().lower())
+    return frozenset(levels)
+
+
 def model_families(status: dict) -> list[str]:
-    """Model families in the IDE's order from a GetUserStatus reply; nothing else is read."""
-    configs = (((status or {}).get("userStatus") or {}).get("cascadeModelConfigData") or {}).get("clientModelConfigs")
+    """Model families in the IDE's order from a GetUserStatus reply: model labels without their
+    thinking level. Nothing else is read."""
+    data = ((status or {}).get("userStatus") or {}).get("cascadeModelConfigData") or {}
+    configs = data.get("clientModelConfigs") if isinstance(data, dict) else None
+    levels = _server_levels(data)
     out: list[str] = []
     for c in configs if isinstance(configs, list) else []:
         label = c.get("label") if isinstance(c, dict) else None
-        if isinstance(label, str) and _family(_plain(label)) not in out:
-            out.append(_family(_plain(label)))
+        if isinstance(label, str) and _family(_plain(label), levels) not in out:
+            out.append(_family(_plain(label), levels))
     return out
 
 
@@ -459,8 +595,10 @@ class AntigravityProvider(Provider):
             for e in self._cache.values() for r in e["events"]
         ]
         detail = f"{failed} database(s) could not be read" if failed else ""
+        names = display_names(r for e in self._cache.values() for r in e["events"])
         return LocalUsage(State.OK, aggregate(events, now), source=str(conv_dirs[0].parent.parent),
-                          exact=True, files=len(live), detail=detail, daily=daily_totals(events, now))
+                          exact=True, files=len(live), detail=detail, daily=daily_totals(events, now),
+                          names=names)
 
     def _live_quota(self) -> tuple[list[QuotaWindow], list[dict]]:
         """Group limits and the models in each, from a running language server."""
