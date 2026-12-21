@@ -657,6 +657,7 @@ def _named(popup, name):
 def test_limit_bars_and_ring_text_fit(app, settings, qml_errors, lang, limited_text, limited, remaining):
     """A row's bar is as long as its value, and the text inside two rings clears the inner one."""
     from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QFontMetricsF, QGuiApplication
     from quotaring import i18n
     settings.show_remaining = remaining
     i18n.set_language(lang)
@@ -681,6 +682,10 @@ def test_limit_bars_and_ring_text_fit(app, settings, qml_errors, lang, limited_t
         assert gauge.property("dual") is True
         if limited:
             assert text.property("text") == limited_text
+        assert qml_errors == []
+        metrics = QFontMetricsF(QGuiApplication.font())
+        if metrics.horizontalAdvance("i") == metrics.horizontalAdvance("W"):
+            return  # no fonts (offscreen Qt on Windows): every glyph is a wide box, widths mean nothing
         assert text.property("truncated") is False
         # The text's lower corners, from the ring's centre, stay inside the inner stroke.
         middle = text.mapToItem(gauge, QPointF(text.width() / 2, text.property("baselineOffset")))
