@@ -18,6 +18,7 @@ the cache directory. Models in none of them get no price rather than a guess.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -73,9 +74,9 @@ def parse_litellm(data) -> dict[str, tuple[float, float, float, float]]:
                 or not model.startswith(FAMILIES):
             continue
 
-        def per_m(key):
-            v = entry.get(key)
-            return round(float(v) * 1_000_000, 6) if isinstance(v, (int, float)) and v >= 0 else None
+        def per_m(key, e=entry):
+            v = e.get(key)
+            return round(float(v) * 1_000_000, 6) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
 
         inp, out_ = per_m("input_cost_per_token"), per_m("output_cost_per_token")
         if inp is None or out_ is None:
@@ -98,9 +99,9 @@ def parse_openrouter(data) -> dict[str, tuple[float, float, float, float]]:
         if model.startswith("claude-"):
             model = model.replace(".", "-")  # Anthropic ids use dashes: claude-opus-5-5
 
-        def per_m(key):
+        def per_m(key, p=pr):
             try:
-                v = float(pr.get(key) or 0)
+                v = float(p.get(key) or 0)
             except (TypeError, ValueError):
                 return None
             return round(v * 1_000_000, 6) if v >= 0 else None
@@ -112,7 +113,8 @@ def parse_openrouter(data) -> dict[str, tuple[float, float, float, float]]:
 
 
 def _download(url: str):
-    with urllib.request.urlopen(url, timeout=30) as r:
+    req = urllib.request.Request(url, headers={"User-Agent": "QuotaRing"})
+    with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read())
 
 
@@ -139,20 +141,23 @@ def refresh(now: float | None = None, force: bool = False, fetch=_download) -> b
         return False
     try:
         prices = parse_litellm(fetch(REMOTE_URL))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         log.info("prices: LiteLLM download failed (%s)", type(e).__name__)
         return False
     if not prices:
         return False
     try:
         extra = parse_openrouter(fetch(OPENROUTER_URL))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         log.info("prices: OpenRouter download failed (%s)", type(e).__name__)
         extra = {}
     prices = {**extra, **prices}  # LiteLLM wins wherever both have the model
     _remote, _fetched_at = prices, now
-    write_json(cache_path(), {"fetched_at": now, "sources": [REMOTE_URL, OPENROUTER_URL],
-                              "prices": {k: list(v) for k, v in prices.items()}})
+    try:
+        write_json(cache_path(), {"fetched_at": now, "sources": [REMOTE_URL, OPENROUTER_URL],
+                                  "prices": {k: list(v) for k, v in prices.items()}})
+    except OSError:
+        log.warning("prices: could not write cache")
     return True
 
 

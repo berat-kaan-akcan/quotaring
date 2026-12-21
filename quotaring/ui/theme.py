@@ -23,12 +23,42 @@ class Palette:
     warn: str
     bad: str
     info: str
+    surface: str = "#232730"
+    subtle: str = "#252932"
 
 
-LIGHT = Palette("light", "#f6f5f2", "#ffffff", "#e3e0da", "#1d1c1a", "#6b6862", "#ebe8e2",
-                "#3f5468", "#2f8f5b", "#c98a12", "#cf4b3f", "#6b6862")
-DARK = Palette("dark", "#18191c", "#222428", "#33363c", "#ecebe8", "#9a9893", "#33363c",
-               "#a9b8c8", "#5cc28a", "#e0b04a", "#ef6f62", "#9a9893")
+LIGHT = Palette(
+    "light",
+    bg="#f4f3ef",
+    card="#ffffff",
+    border="#e2dfd8",
+    text="#1a1917",
+    muted="#6c6961",
+    track="#eae7e0",
+    accent="#3f5468",
+    ok="#2f8f5b",
+    warn="#c98a12",
+    bad="#cf4b3f",
+    info="#6c6961",
+    surface="#f0eee9",
+    subtle="#eceae4",
+)
+DARK = Palette(
+    "dark",
+    bg="#14161a",
+    card="#1c1f25",
+    border="#2c3039",
+    text="#f1f0ec",
+    muted="#9296a1",
+    track="#292d36",
+    accent="#a9b8c8",
+    ok="#5cc28a",
+    warn="#e0b04a",
+    bad="#ef6f62",
+    info="#9296a1",
+    surface="#232730",
+    subtle="#252932",
+)
 
 # Accent colours (the logo's colour too; Settings > Accent colour): light theme, dark theme.
 ACCENTS = {

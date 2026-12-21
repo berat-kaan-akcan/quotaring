@@ -43,6 +43,9 @@ TR = {
     "Disabled in settings": "Ayarlarda devre dışı",
     # format helpers
     "reset time unknown": "sıfırlanma zamanı bilinmiyor",
+    "Ready": "Hazır",
+    "Reached": "Doldu",
+    "{n} models": "{n} model",
     "reset passed · awaiting refresh": "sıfırlanma geçti · yenileme bekleniyor",
     "resets in {d}": "{d} sonra sıfırlanır",
     "resets {when} ({d})": "{when} sıfırlanır ({d})",
@@ -86,8 +89,6 @@ TR = {
     "{name} · {limit} reached": "{name} · {limit} doldu",
     "{kind} limit": "{kind} limit",
     "{n}-hour": "{n} saatlik",
-    "{n}-minute": "{n} dakikalık",
-    "{n}-day": "{n} günlük",
     # settings dialog
     "QuotaRing — Settings": "QuotaRing — Ayarlar",
     "General": "Genel",
@@ -107,7 +108,6 @@ TR = {
     "Start at login": "Oturum açılınca başlat",
     "Off": "Kapalı",
     "Notify at quota": "Kota bildirimi eşiği",
-    "Notifications": "Bildirimler",
     "Quota notifications": "Kota bildirimleri",
     "Each one appears once per limit window": "Her biri, limit dönemi başına yalnızca bir kez gösterilir",
     "Warn when usage reaches": "Kullanım şu seviyeye ulaşınca uyar",

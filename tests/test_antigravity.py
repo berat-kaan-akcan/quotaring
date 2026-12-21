@@ -421,3 +421,56 @@ def test_display_names_from_recorded_responses(settings, tmp_path):
     p = AntigravityProvider(settings, roots=[tmp_path / "root"])
     loc = p.collect_local(NOW)
     assert loc.names == {"gemini-4-neon": "Gemini 4 Neon", "gemini-pro-default": "Gemini 3.1 Pro"}
+
+
+def test_live_quota_keeps_windows_when_user_status_fails_and_reads_live_plan(tmp_path, monkeypatch):
+    import http.client
+    from quotaring.providers import antigravity
+    from quotaring.settings import Settings
+
+    def fetch_no_status(port, token, path):
+        if path == antigravity.USER_STATUS_PATH:
+            raise http.client.RemoteDisconnected("closed")
+        return SUMMARY
+
+    monkeypatch.setattr(antigravity, "fetch", fetch_no_status)
+    p = antigravity.AntigravityProvider(Settings(), roots=[], state_dbs=[], servers=[(2, "b")])
+    q = p._collect_quota(NOW)
+    assert q.state == State.OK and len(q.windows) == 4 and q.extra == {}
+
+    status_with_tier = {"userStatus": {"userTier": {"name": "Google AI Ultra"},
+                                       "cascadeModelConfigData": {"clientModelConfigs": []}}}
+    monkeypatch.setattr(antigravity, "fetch",
+                        lambda port, token, path: SUMMARY if path == antigravity.QUOTA_SUMMARY_PATH else status_with_tier)
+    q2 = p._collect_quota(NOW)
+    assert q2.state == State.OK and q2.plan == "Google AI Ultra"
+
+
+def test_live_quota_retains_last_models_on_transient_status_error_and_handles_bad_json(monkeypatch):
+    import http.client
+    from quotaring.providers import antigravity
+    from quotaring.settings import Settings
+
+    status_ok = {"userStatus": {"userTier": {"name": "Google AI Pro"},
+                                "cascadeModelConfigData": STATUS["userStatus"]["cascadeModelConfigData"]}}
+    p = antigravity.AntigravityProvider(Settings(), roots=[], state_dbs=[], servers=[(2, "b")])
+    monkeypatch.setattr(antigravity, "fetch",
+                        lambda port, token, path: SUMMARY if path == antigravity.QUOTA_SUMMARY_PATH else status_ok)
+    q1 = p._collect_quota(NOW)
+    assert q1.state == State.OK and q1.plan == "Google AI Pro" and [m["name"] for m in q1.extra["models"]] == ["Gemini 4 Argon"]
+
+    # Malformed non-dict userStatus (e.g. a list): must not raise AttributeError or drop models/plan.
+    monkeypatch.setattr(antigravity, "fetch",
+                        lambda port, token, path: SUMMARY if path == antigravity.QUOTA_SUMMARY_PATH else {"userStatus": ["oops"]})
+    q2 = p._collect_quota(NOW)
+    assert q2.state == State.OK and q2.plan == "Google AI Pro" and q2.extra["models"] == q1.extra["models"]
+
+    # Transient HTTP error on GetUserStatus: preserves last known models and plan.
+    def fail_status(port, token, path):
+        if path == antigravity.USER_STATUS_PATH:
+            raise http.client.RemoteDisconnected("gone")
+        return SUMMARY
+
+    monkeypatch.setattr(antigravity, "fetch", fail_status)
+    q3 = p._collect_quota(NOW)
+    assert q3.state == State.OK and q3.plan == "Google AI Pro" and q3.extra["models"] == q1.extra["models"]

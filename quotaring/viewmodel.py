@@ -93,21 +93,57 @@ def ring_order(windows):
     return sorted(windows, key=lambda w: (" · " in w.label, w.window_minutes or float("inf")))
 
 
-def _model_rows(q, ordered, windows: list[dict]) -> list[dict]:
-    """Antigravity: one row per model, its group's limits as the ring pair (5 hours, weekly).
+def row_matches(row: dict, target: str | None) -> bool:
+    """True when `target`, a saved pin or tray choice, means this row. Same rules as Theme.js rowMatches.
 
-    A row reads as its tightest limit; the limits themselves stay one per group in the quota,
-    so alerts are not repeated for every model that shares them.
+    A pool is saved as "group:<name>|<model>|...": the name finds it whichever of its windows are
+    reported, the models find it in the IDE's cache, which has one limit per model and no groups.
     """
-    by_key = {w.key: v for w, v in zip(ordered, windows)}
-    rows = []
+    if not target:
+        return False
+    if target.startswith("group:"):
+        group, *models = target[len("group:"):].split("|")
+        return row["group"] == group if row.get("group") else row.get("label") in models
+    return (row.get("key") == target or row.get("label") == target
+            or target in (row.get("aliases") or ())
+            or target in (row.get("members") or ()))
+
+
+def _model_rows(q, ordered, windows: list[dict]) -> list[dict]:
+    """Antigravity: one row per distinct quota pool, with its limits as the ring pair (5h, weekly).
+
+    Models that share the exact same quota bucket (e.g. six Gemini models on one pool) are grouped
+    into a single row with `members` listing the models in that pool, avoiding repeated identical rows.
+    """
+    by_key = {w.key: (w, v) for w, v in zip(ordered, windows)}
+    pools: dict[tuple[str, ...], list[str]] = {}
     for m in q.extra.get("models") or []:
-        pair = [by_key[k] for k in m.get("windows", []) if k in by_key]
-        if not pair:
+        keys = tuple(k for k in m.get("windows", []) if k in by_key)
+        if not keys:
             continue
+        names = pools.setdefault(keys, [])
+        if m["name"] not in names:
+            names.append(m["name"])
+    rows = []
+    for keys, members in pools.items():
+        pair = [by_key[k][1] for k in keys]
         live = [w for w in pair if not w["dim"]] or pair
         tight = min(live, key=lambda w: (not w["limited"], w["remaining"]))
-        rows.append({**tight, "label": m["name"], "tag": _initials(m["name"]),
+        raw_label = by_key[keys[0]][0].label
+        group_name = raw_label.split(" · ", 1)[1] if " · " in raw_label else members[0]
+        tr_group = tr_label(group_name)
+        if len(members) == 1:
+            label = members[0]
+            group_members: list[str] = []
+        else:
+            label = tr_group
+            group_members = members
+        # Other ways this pool may have been saved: a model or group name, a model's key in the
+        # IDE's cache, or one of its windows' keys (while the model list was not known).
+        aliases = list(dict.fromkeys([label, *members, tr_group, group_name,
+                                      *(f"antigravity:{m}" for m in members), *keys]))
+        rows.append({**tight, "key": "|".join([f"group:{group_name}", *members]), "group": group_name, "label": label, "tag": _initials(label),
+                     "members": group_members, "aliases": aliases,
                      "reset": f"{tight['tag']} · {tight['reset']}", "pair": pair})
     return rows
 
@@ -132,14 +168,17 @@ def limits_view(snaps, now: float) -> list[dict]:
                 limited = w.active_limit(now)
                 used = 100.0 if limited else w.used_percent
                 base = w.label.split(" · ")[0]
+                reset_text = tr("Ready") if (w.resets_at is None and not limited and used == 0) else fmt.resets(w.resets_at, now)
                 item["windows"].append({
+                    "key": w.key,
                     "label": label, "tag": tr(RING_TAG[base]) if base in RING_TAG else _initials(label),
                     "short": tr(SHORT_WINDOW.get(base, base)),  # "5 hours", "Weekly": what a ring is
                     "used": round(used), "remaining": round(max(0.0, 100 - used)),
                     "limited": limited, "dim": not limited and (passed or q.state == State.STALE),
-                    "reset": fmt.resets(w.resets_at, now), "kind": KINDS.get(base, "")})
+                    "reset": reset_text, "kind": KINDS.get(base, "")})
                 if " · " in w.label:  # a per-model limit ("Weekly · Fable"): listed under its general one
-                    item["windows"][-1].update(sub=tr_label(w.label.split(" · ", 1)[1]),
+                    item["windows"][-1].update(group=w.label.split(" · ", 1)[1],
+                                               sub=tr_label(w.label.split(" · ", 1)[1]),
                                                subOf=tr(SHORT_WINDOW.get(base, base)))
             models = _model_rows(q, ordered, item["windows"])
             if models:
@@ -213,7 +252,7 @@ def chosen_ring(limits: list[dict], provider: str, *labels: str | None, focus: s
     live = [w for w in (item["windows"] if item else []) if not w["dim"]]
     if not live:
         return None
-    w = next((x for lb in labels if lb for x in live if x["label"] == lb), None) or pick(live, focus)
+    w = next((x for lb in labels if lb for x in live if row_matches(x, lb)), None) or pick(live, focus)
     if w.get("pair"):  # a model (Antigravity): its 5-hour or weekly limit, as chosen
         w = {**(pick(w["pair"], focus) or w), "label": w["label"]}
     level = "bad" if w["limited"] or w["remaining"] <= 10 else "warn" if w["remaining"] <= 30 else "ok"
@@ -267,8 +306,9 @@ def tokens_view(snaps, now: float) -> dict:
                     row[0].add(t)
                     row[1] += usd or 0.0
                     row[2] &= usd is not None
-                providers.append({"name": pname, "color": COLORS.get(s.provider_id, "#888888"),
-                                  "text": fmt.tokens(per.total.total), "cost": _usd(spent)})
+                if per.total.total > 0:
+                    providers.append({"name": pname, "color": COLORS.get(s.provider_id, "#888888"),
+                                      "text": fmt.tokens(per.total.total), "cost": _usd(spent)})
             rows = sorted(models.items(), key=lambda kv: kv[1][0].total, reverse=True)
             top = rows[0][1][0].total if rows else 0
             cost = sum(r[1] for _k, r in rows)
@@ -304,7 +344,8 @@ def widget_view(snapshots, now: float, tray_provider: str = "", pinned: dict | N
         "limits": limits,
         "tokens": tokens_view(snaps, now),
         "text": {"limits": tr("Limits"), "tokens": tr("Tokens"), "left": tr("left"), "used": tr("used"),
-                 "limitReached": tr("Limit reached"), "trayTip": tr("Show in the tray"), "updated": tr("Updated {time}").format(
+                 "limitReached": tr("Limit reached"), "reached": tr("Reached"),
+                 "trayTip": tr("Show in the tray"), "updated": tr("Updated {time}").format(
                      time=datetime.fromtimestamp(now).strftime("%H:%M")),
                  "localOnly": tr("From local Claude Code, Codex and Antigravity logs; not account quota."),
                  "total": tr("Total tokens · {period}"), "daily": tr("Daily"), "byModel": tr("By model"),

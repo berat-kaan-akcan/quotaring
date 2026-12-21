@@ -12,6 +12,7 @@ Item {
     objectName: "popupContent"
     readonly property var v: backend.view
     readonly property var c: backend.palette
+    readonly property bool isDark: c.name === "dark"
     readonly property bool remaining: backend.prefs.showRemaining
     property string page: "limits"  // "limits" | "tokens" | "settings"
     onPageChanged: flick.contentY = 0
@@ -59,8 +60,10 @@ Item {
     function animateIn() {
         page = "limits";
         intro.restart();
-        for (let i = 0; i < cards.count; i++)
-            cards.itemAt(i).sweep();
+        for (let i = 0; i < cards.count; i++) {
+            const it = cards.itemAt(i);
+            if (it) it.sweep();
+        }
     }
 
     function periodLabel(key) {
@@ -303,70 +306,70 @@ Item {
                         border.color: popup.c.border
                         TapHandler { onTapped: popup.page = "tokens" }
                         ColumnLayout {
-                        id: stripBox
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
-                        RowLayout {
-                            Layout.fillWidth: true
-                            // All / per-provider chips; hidden while only one provider has local data.
-                            GroupChips { visible: count > 2 }
-                            Item { Layout.fillWidth: true; implicitHeight: 1 }
-                            Text {
-                                text: (popup.v ? popup.v.text.details : "") + " ›"
-                                color: stripHover.hovered ? popup.c.text : popup.c.muted
-                                font.pointSize: 8.5
-                            }
-                        }
-                        RowLayout {
-                            id: strip
-                            Layout.fillWidth: true
-                            spacing: 14
-                            Repeater {
-                                model: ["today", "7d"]
-                                delegate: Column {
-                                    required property string modelData
-                                    Text {
-                                        text: popup.tok ? popup.tok.periods[parent.modelData].totalText : ""
-                                        color: popup.c.text
-                                        font.pointSize: 13
-                                        font.weight: Font.DemiBold
-                                        font.features: { "tnum": 1 }
-                                    }
-                                    Text {
-                                        text: popup.periodLabel(parent.modelData)
-                                        color: popup.c.muted
-                                        font.pointSize: 8.5
-                                    }
-                                }
-                            }
-                            Row {
-                                id: bars
+                            id: stripBox
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            RowLayout {
                                 Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                spacing: 3
-                                readonly property var days: popup.tok ? popup.tok.daily : []
+                                // All / per-provider chips; hidden while only one provider has local data.
+                                GroupChips { visible: count > 2 }
+                                Item { Layout.fillWidth: true; implicitHeight: 1 }
+                                Text {
+                                    text: (popup.v ? popup.v.text.details : "") + " ›"
+                                    color: stripHover.hovered ? popup.c.text : popup.c.muted
+                                    font.pointSize: 8.5
+                                }
+                            }
+                            RowLayout {
+                                id: strip
+                                Layout.fillWidth: true
+                                spacing: 14
                                 Repeater {
-                                    model: bars.days
-                                    delegate: Item {
-                                        id: day
-                                        required property var modelData
-                                        width: (bars.width - bars.spacing * (bars.days.length - 1)) / Math.max(1, bars.days.length)
-                                        height: bars.height
-                                        Rectangle {
-                                            anchors.bottom: parent.bottom
-                                            width: parent.width
-                                            radius: 2
-                                            height: Math.max(2, parent.height * day.modelData.ratio)
-                                            color: day.modelData.value > 0 ? (hover.containsMouse ? popup.c.text : popup.tokColor) : popup.c.track
-                                            Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                                    model: ["today", "7d"]
+                                    delegate: Column {
+                                        required property string modelData
+                                        Text {
+                                            text: popup.tok ? popup.tok.periods[parent.modelData].totalText : ""
+                                            color: popup.c.text
+                                            font.pointSize: 13
+                                            font.weight: Font.DemiBold
+                                            font.features: { "tnum": 1 }
                                         }
-                                        MouseArea { id: hover; anchors.fill: parent; hoverEnabled: true }
-                                        Tip { visible: hover.containsMouse; delay: 0; text: day.modelData.label + ": " + day.modelData.text }
+                                        Text {
+                                            text: popup.periodLabel(parent.modelData)
+                                            color: popup.c.muted
+                                            font.pointSize: 8.5
+                                        }
+                                    }
+                                }
+                                Row {
+                                    id: bars
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    spacing: 3
+                                    readonly property var days: popup.tok ? popup.tok.daily : []
+                                    Repeater {
+                                        model: bars.days
+                                        delegate: Item {
+                                            id: day
+                                            required property var modelData
+                                            width: (bars.width - bars.spacing * (bars.days.length - 1)) / Math.max(1, bars.days.length)
+                                            height: bars.height
+                                            Rectangle {
+                                                anchors.bottom: parent.bottom
+                                                width: parent.width
+                                                radius: 2
+                                                height: Math.max(2, parent.height * day.modelData.ratio)
+                                                color: day.modelData.value > 0 ? (hover.containsMouse ? popup.c.text : popup.tokColor) : popup.c.track
+                                                Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                                            }
+                                            MouseArea { id: hover; anchors.fill: parent; hoverEnabled: true }
+                                            Tip { visible: hover.containsMouse; delay: 0; text: day.modelData.label + ": " + day.modelData.text }
+                                        }
                                     }
                                 }
                             }
-                        }
                         }
                         HoverHandler { id: stripHover; cursorShape: Qt.PointingHandCursor }
                         Tip { visible: stripHover.hovered && !!popup.v; delay: 800; text: popup.v ? popup.v.text.localOnly : "" }
@@ -405,10 +408,12 @@ Item {
         readonly property var w: modelData.windows
         readonly property var first: w.length > 0 ? w[0] : null
         readonly property var second: w.length > 1 ? w[1] : null
-        // The tightest window decides the number in the middle and the warning colour.
+        readonly property bool isTrayCard: backend.prefs.trayProvider === modelData.id
+        // The tightest window decides the fallback warning state.
         readonly property var tight: {
             let t = null;
-            for (const x of w) if (!x.dim && (!t || x.remaining < t.remaining)) t = x;
+            for (const x of w) if (!x.dim && (!t || (x.limited && !t.limited)
+                || (x.limited === t.limited && x.remaining < t.remaining))) t = x;
             return t || first;
         }
         // The limit the middle number shows when none is hovered or pinned: the kind chosen in
@@ -423,18 +428,14 @@ Item {
             return t || (list.length ? list[0] : null);
         }
         readonly property var focused: focusPick(w)
-        readonly property string level: tight ? T.levelOf(tight.remaining, tight.limited) : "muted"
-        readonly property color tone: level === "bad" ? popup.c.bad : level === "warn" ? popup.c.warn : modelData.color
-
-        // Per-model rows (Antigravity): one ring pair for the chosen model. Other cards keep their
-        // first two limits (5 hours, weekly) on the rings; extra ones (Claude's "Weekly · Fable")
-        // are listed below them.
+        // Per-pool rows (Antigravity): one ring pair for the chosen pool.
         readonly property bool multi: w.some(x => !!x.pair)
-        readonly property int tightIndex: w.indexOf(tight)
         // A clicked row stays on the ring (saved in settings); click it again to release it.
         readonly property int pinnedIndex: {
-            const label = (backend.prefs.pinned || {})[modelData.id];
-            for (let i = 0; i < w.length; i++) if (w[i].label === label) return i;
+            const saved = (backend.prefs.pinned || {})[modelData.id];
+            if (!saved) return -1;
+            for (let i = 0; i < w.length; i++)
+                if (T.rowMatches(w[i], saved)) return i;
             return -1;
         }
         // Hovering a row previews it; leaving goes back to the pinned limit.
@@ -443,19 +444,26 @@ Item {
             : (!multi && ring.hoverRing >= 0) ? ring.hoverRing : pinnedIndex
         readonly property var litWindow: lit >= 0 && lit < w.length ? w[lit] : null
         readonly property int hoverLit: rowHover >= 0 ? rowHover : (!multi && ring.hoverRing >= 0) ? ring.hoverRing : -1
-        // What a single-ring card draws: the lit limit, else the tightest one.
+        // What a multi-pool card draws: the lit pool, else the tightest one.
         readonly property var ringWindow: multi ? (litWindow || tight) : null
-        // A model row (Antigravity) carries its 5-hour and weekly limits: both go on the rings.
         readonly property var ringPair: ringWindow ? (ringWindow.pair || [ringWindow]) : []
+        readonly property var ringOuter: ringPair.length > 0 ? ringPair[0] : null
         readonly property var ringInner: ringPair.length > 1 ? ringPair[1] : null
-        // The ring under the mouse on a model card: its limit takes the middle, like on the others.
         readonly property var hoverPair: multi && ring.hoverRing >= 0 && ring.hoverRing < ringPair.length
             ? ringPair[ring.hoverRing] : null
 
         function shown(x) { return popup.remaining ? x.remaining : x.used; }
         function toneOf(x) {
+            if (!x) return modelData.color;
             const lv = T.levelOf(x.remaining, x.limited);
             return lv === "bad" ? popup.c.bad : lv === "warn" ? popup.c.warn : modelData.color;
+        }
+        // Distinct, high-contrast companion shade for the inner (weekly) ring & its tag.
+        function innerToneOf(x) {
+            if (!x) return modelData.color;
+            const lv = T.levelOf(x.remaining, x.limited);
+            if (lv !== "ok") return toneOf(x);
+            return popup.isDark ? Qt.lighter(modelData.color, 1.38) : Qt.darker(modelData.color, 1.18);
         }
         function valueText(x) {
             return x.limited ? popup.v.text.limitReached
@@ -471,22 +479,28 @@ Item {
         function drop() {
             if (!dragging) return;
             dragging = false;
-            backend.setCardOrder(popup.dragOrder);
-            popup.dragOrder = null;
+            if (popup.dragOrder) {
+                backend.setCardOrder(popup.dragOrder);
+                popup.dragOrder = null;
+            }
         }
+        Component.onDestruction: if (dragging) { dragging = false; popup.dragOrder = null; }
 
         readonly property var place: popup.masonry.pos[modelData.id] || { col: 0, y: 0 }
         x: place.col * (grid.colW + 10)
         y: place.y
         width: grid.colW
         height: implicitHeight
-        implicitHeight: col.implicitHeight + 24
+        implicitHeight: col.implicitHeight + 20
         radius: 14
         color: popup.c.card
-        border.color: dragging ? Qt.alpha(modelData.color, 0.7) : popup.c.border
+        border.color: dragging ? Qt.alpha(modelData.color, 0.8)
+            : isTrayCard ? Qt.alpha(modelData.color, 0.45) : popup.c.border
+        clip: true
         z: dragging ? 10 : 0
         scale: dragging ? 1.03 : 1
         Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on border.color { ColorAnimation { duration: 140 } }
         // The others glide to their new place; the dragged one follows the pointer.
         Behavior on x { enabled: popup.dragOrder !== null && !card.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on y { enabled: popup.dragOrder !== null && !card.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -497,9 +511,30 @@ Item {
             Behavior on y { enabled: !card.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         }
 
-        // Press and drag anywhere on the card, rows included, to move it. The low threshold and
-        // the grab it keeps let the card win over the page's scrolling; a click (no movement)
-        // still reaches the rows.
+        // Subtle provider-tinted top wash + delicate top accent stripe for visual identity.
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 48
+            radius: card.radius
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.alpha(card.modelData.color, popup.isDark ? 0.10 : 0.07) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            anchors.top: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(parent.width - 28, 58)
+            height: 2.5
+            radius: 1.25
+            color: card.modelData.color
+            opacity: card.isTrayCard ? 0.95 : 0.55
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+        }
+
+        // Press and drag anywhere on the card, rows included, to move it.
         DragHandler {
             id: mover
             target: null
@@ -518,8 +553,6 @@ Item {
             onCentroidChanged: {
                 if (!card.dragging) return;
                 card.ptr = grid.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y);
-                // The card whose place is under the pointer (its place in the layout, not where it
-                // is drawn: the dragged card is always under the pointer, the others may still glide).
                 for (const other of grid.children) {
                     if (other === card || other.objectName !== "providerCard") continue;
                     const ox = other.place.col * (grid.colW + 10), oy = other.place.y;
@@ -532,66 +565,102 @@ Item {
             }
         }
 
-        // Top-right corner: show this card in the tray. Filled while the tray shows it.
-        TrayDot {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: 10
-            z: 2
-            visible: card.modelData.message === ""
-            color: card.modelData.color
-            chosen: backend.prefs.trayProvider === card.modelData.id
-            partial: chosen && backend.prefs.trayLabel !== ""
-            onPicked: backend.setTray(card.modelData.id, "")
-        }
-
         ColumnLayout {
             id: col
-            anchors.fill: parent
-            anchors.margins: 12
-            spacing: 8
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 10
+            spacing: 7
+
+            // Compact top provider header: colour pill, name, plan badge, tray pin.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 4
+                Rectangle {
+                    implicitWidth: 3
+                    implicitHeight: 13
+                    radius: 1.5
+                    color: card.modelData.color
+                }
+                Text {
+                    text: card.modelData.name
+                    color: popup.c.text
+                    font.pointSize: 9.2
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Layout.fillWidth: card.modelData.plan === ""
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 78
+                }
+                Rectangle {
+                    visible: card.modelData.plan !== ""
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 66
+                    radius: height / 2
+                    color: Qt.alpha(card.modelData.color, popup.isDark ? 0.2 : 0.14)
+                    border.color: Qt.alpha(card.modelData.color, 0.28)
+                    implicitHeight: plan.implicitHeight + 3
+                    implicitWidth: Math.min(plan.implicitWidth + 8, Layout.maximumWidth)
+                    Text {
+                        id: plan
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, parent.width - 6)
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        text: card.modelData.plan
+                        font.pointSize: 6.8
+                        font.weight: Font.DemiBold
+                        color: popup.isDark ? Qt.lighter(card.modelData.color, 1.25) : card.modelData.color
+                    }
+                }
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 0; implicitHeight: 1 }
+                TrayDot {
+                    visible: card.modelData.message === ""
+                    size: 13
+                    color: card.modelData.color
+                    chosen: card.isTrayCard
+                    partial: chosen && backend.prefs.trayLabel !== ""
+                    onPicked: backend.setTray(card.modelData.id, "")
+                }
+            }
 
             RingGauge {
                 id: ring
                 Layout.alignment: Qt.AlignHCenter
-                implicitWidth: 120
-                implicitHeight: 120
-                outer: card.multi ? card.shown(card.ringPair[0]) : card.first ? card.shown(card.first) : -1
+                implicitWidth: 112
+                implicitHeight: 112
+                outer: card.multi ? (card.ringOuter ? card.shown(card.ringOuter) : -1)
+                    : card.first ? card.shown(card.first) : -1
                 inner: card.multi ? (card.ringInner ? card.shown(card.ringInner) : -1)
                     : card.second ? card.shown(card.second) : -1
-                outerTag: card.multi ? card.ringPair[0].tag : card.first ? card.first.tag : ""
+                outerTag: card.multi ? (card.ringOuter ? card.ringOuter.tag : "") : card.first ? card.first.tag : ""
                 innerTag: card.multi ? (card.ringInner ? card.ringInner.tag : "") : card.second ? card.second.tag : ""
                 tagBackground: popup.c.card
-                highlight: card.multi ? (card.hoverPair ? ring.hoverRing : -1) : card.lit
-                outerColor: card.multi ? card.toneOf(card.ringPair[0])
-                    : card.first && card.first === card.tight ? card.tone : card.modelData.color
-                innerColor: card.multi && card.ringInner && T.levelOf(card.ringInner.remaining, card.ringInner.limited) !== "ok"
-                    ? card.toneOf(card.ringInner)
-                    : !card.multi && card.second && card.second === card.tight ? card.tone
-                    : Qt.tint(popup.c.card, Qt.alpha(card.modelData.color, 0.6))
+                highlight: card.multi ? (card.hoverPair ? ring.hoverRing : -1) : card.hoverLit
+                outerColor: card.multi ? card.toneOf(card.ringOuter) : card.toneOf(card.first)
+                innerColor: card.multi ? card.innerToneOf(card.ringInner) : card.innerToneOf(card.second)
                 track: popup.c.track
-                // Coloured only when the limit shown in the middle is low.
                 textColor: !showing || T.levelOf(showing.remaining, showing.limited) === "ok" ? popup.c.text : card.toneOf(showing)
                 subColor: popup.c.muted
-                // The middle follows the highlighted ring, else shows the tightest limit.
                 readonly property var showing: card.multi ? (card.hoverPair || card.focusPick(card.ringPair))
                     : (card.litWindow || card.focused)
                 centerText: !showing ? "—" : showing.limited ? "0" : T.pct(popup.v, card.shown(showing))
-                // Which limit the number is ("5 hours", "Weekly"); a model card names the model below.
                 label: !showing ? "" : card.hoverPair ? card.hoverPair.short : card.multi ? showing.short : showing.label
-                subText: !showing ? "" : showing.limited ? popup.v.text.limitReached
+                subText: !showing ? "" : showing.limited ? (dual ? popup.v.text.reached : popup.v.text.limitReached)
                     : popup.remaining ? popup.v.text.left : popup.v.text.used
                 opacity: showing && showing.dim ? 0.5 : 1
 
                 readonly property var tipWindow: !card.multi ? card.litWindow
-                    : ring.hoverRing === 1 && card.ringInner ? card.ringInner : card.ringPair[0]
+                    : ring.hoverRing === 1 && card.ringInner ? card.ringInner : card.ringOuter
                 Tip {
                     visible: !!ring.tipWindow && ring.hoverRing >= 0
                     text: ring.tipWindow ? ring.tipWindow.label + ": " + card.valueText(ring.tipWindow) + " · " + ring.tipWindow.reset : ""
                 }
             }
 
-            // The model on the rings, small, under them.
+            // Active pool name under the ring on multi-pool cards.
             Text {
                 visible: card.multi && !!card.ringWindow && !!card.ringWindow.pair
                 Layout.alignment: Qt.AlignHCenter
@@ -601,32 +670,8 @@ Item {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: popup.c.muted
-                font.pointSize: 8.5
-            }
-
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                spacing: 6
-                Text {
-                    text: card.modelData.name
-                    color: popup.c.text
-                    font.pointSize: 10.5
-                    font.weight: Font.DemiBold
-                }
-                Rectangle {
-                    visible: card.modelData.plan !== ""
-                    radius: height / 2
-                    color: Qt.alpha(card.modelData.color, 0.2)
-                    implicitHeight: plan.implicitHeight + 4
-                    implicitWidth: plan.implicitWidth + 10
-                    Text {
-                        id: plan
-                        anchors.centerIn: parent
-                        text: card.modelData.plan
-                        font.pointSize: 8
-                        color: card.modelData.color
-                    }
-                }
+                font.pointSize: 7.8
+                font.weight: Font.DemiBold
             }
 
             Text {
@@ -639,90 +684,208 @@ Item {
                 text: card.modelData.message
             }
 
-            // One line per limit: its ring tag, value and reset. Click to keep it on the ring.
+            // Compact limit rows with mini progress bars and clear visual hierarchy.
             Repeater {
                 model: card.w
                 delegate: Rectangle {
                     id: row
                     required property var modelData
                     required property int index
-                    readonly property bool pinned: card.pinnedIndex === index
+                    readonly property bool canPin: card.w.length > 1
+                    readonly property bool pinned: canPin && card.pinnedIndex === index
                     readonly property bool onRing: card.multi ? card.ringWindow === modelData : index < 2
-                    // A per-model limit ("Weekly · Fable") under its general one: just the model,
-                    // and its reset only when it differs.
                     readonly property bool sub: !card.multi && !!modelData.sub
+                    readonly property var members: modelData.members || []
+                    readonly property bool hasPair: (modelData.pair || []).length > 1
+                    readonly property color barTone: !card.multi && row.index === 1
+                        ? card.innerToneOf(row.modelData) : card.toneOf(row.modelData)
+                    readonly property real pctValue: Math.max(0, Math.min(100, card.shown(row.modelData)))
                     Layout.fillWidth: true
-                    Layout.leftMargin: -6
-                    Layout.rightMargin: -6
-                    implicitHeight: rowCol.implicitHeight + 6
-                    radius: 7
-                    color: pinned ? Qt.alpha(card.modelData.color, 0.14) : rowHoverHandler.hovered ? popup.c.track : "transparent"
-                    border.color: pinned ? Qt.alpha(card.modelData.color, 0.45) : "transparent"
-                    opacity: modelData.dim || (card.hoverLit >= 0 && card.hoverLit !== index) ? 0.45 : 1
+                    Layout.minimumWidth: 0
+                    implicitHeight: rowCol.implicitHeight + 8
+                    radius: 8
+                    color: pinned ? Qt.alpha(card.modelData.color, popup.isDark ? 0.14 : 0.09)
+                        : rowHoverHandler.hovered ? popup.c.surface : Qt.alpha(popup.c.surface, popup.isDark ? 0.45 : 0.55)
+                    border.color: pinned ? Qt.alpha(card.modelData.color, 0.5)
+                        : rowHoverHandler.hovered ? popup.c.border : popup.c.subtle
+                    opacity: modelData.dim || (card.hoverLit >= 0 && card.hoverLit !== index) ? 0.48 : 1
                     Behavior on opacity { NumberAnimation { duration: 120 } }
                     Behavior on color { ColorAnimation { duration: 120 } }
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
                     HoverHandler {
                         id: rowHoverHandler
-                        cursorShape: Qt.PointingHandCursor
+                        cursorShape: row.canPin ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onHoveredChanged: card.rowHover = hovered ? row.index : (card.rowHover === row.index ? -1 : card.rowHover)
                     }
-                    TapHandler { onTapped: backend.pin(card.modelData.id, row.modelData.label) }
+                    TapHandler {
+                        enabled: row.canPin
+                        onTapped: backend.pin(card.modelData.id, row.modelData.key || row.modelData.label)
+                    }
+                    Tip {
+                        visible: rowHoverHandler.hovered && row.members.length > 0
+                        delay: 300
+                        text: row.members.join("\n")
+                    }
                     ColumnLayout {
                         id: rowCol
                         anchors.fill: parent
-                        anchors.leftMargin: 6
-                        anchors.rightMargin: 6
-                        anchors.topMargin: 3
-                        spacing: 1
+                        anchors.leftMargin: 7
+                        anchors.rightMargin: 7
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 4
+                        spacing: 2.5
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 5
-                            // The same tag as on the ring, in the ring's colour while it is on the ring.
-                            Text {
-                                visible: !card.multi  // per-model rows are named in full
-                                Layout.preferredWidth: 18
-                                text: row.sub ? "" : row.modelData.tag
-                                color: !row.onRing ? popup.c.muted
-                                    : card.multi || row.index === 0 ? ring.outerColor : ring.innerColor
-                                font.pointSize: 8
-                                font.weight: Font.Bold
+                            spacing: 4
+                            // Crisp mini badge for standard window tags (5s / H / A), including per-model sub-rows.
+                            Rectangle {
+                                visible: !card.multi && row.modelData.tag !== ""
+                                implicitWidth: Math.max(18, tagLbl.implicitWidth + 6)
+                                implicitHeight: 15
+                                radius: 4
+                                color: row.onRing ? Qt.alpha(row.barTone, popup.isDark ? 0.2 : 0.14) : popup.c.track
+                                Text {
+                                    id: tagLbl
+                                    anchors.centerIn: parent
+                                    text: row.modelData.tag
+                                    color: row.onRing ? row.barTone : popup.c.muted
+                                    font.pointSize: 7
+                                    font.weight: Font.Bold
+                                }
                             }
-                            // A model (Antigravity) can be chosen for the tray by itself.
+                            // A pool (Antigravity) can be chosen for the tray on its own.
                             TrayDot {
                                 visible: card.multi
                                 size: 10
                                 color: card.modelData.color
                                 chosen: backend.prefs.trayProvider === card.modelData.id
-                                    && backend.prefs.trayLabel === row.modelData.label
-                                onPicked: backend.setTray(card.modelData.id, row.modelData.label)
+                                    && T.rowMatches(row.modelData, backend.prefs.trayLabel)
+                                onPicked: backend.setTray(card.modelData.id, row.modelData.key || row.modelData.label)
                             }
                             Text {
                                 text: row.sub ? "↳ " + row.modelData.sub : row.modelData.label
                                 textFormat: Text.PlainText
                                 color: row.sub ? popup.c.muted : popup.c.text
-                                font.pointSize: row.sub ? 8.5 : 9
+                                font.pointSize: row.sub ? 8 : 8.5
+                                font.weight: row.sub ? Font.Normal : Font.DemiBold
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
                             }
                             Text {
+                                visible: !row.hasPair
                                 text: row.modelData.limited ? "!" : T.pct(popup.v, card.shown(row.modelData))
                                 color: row.modelData.limited ? popup.c.bad : popup.c.text
-                                font.pointSize: 9
-                                font.weight: Font.DemiBold
+                                font.pointSize: 8.6
+                                font.weight: Font.Bold
                                 font.features: { "tnum": 1 }
+                            }
+                        }
+                        Rectangle {
+                            visible: !row.hasPair
+                            objectName: "limitTrack"
+                            Layout.fillWidth: true
+                            implicitHeight: 2.5
+                            radius: 1.25
+                            color: popup.c.track
+                            Rectangle {
+                                width: parent.width * (row.pctValue / 100)
+                                height: parent.height
+                                radius: 1.25
+                                color: row.barTone
+                                Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                             }
                         }
                         Text {
                             Layout.fillWidth: true
-                            Layout.leftMargin: card.multi ? 0 : 23
-                            visible: !(row.sub && row.modelData.sameReset)
-                            // A model row lists both of its limits (5 hours, weekly), one per line.
-                            text: (row.modelData.pair || []).length > 1
-                                ? row.modelData.pair.map(p => p.tag + " " + (p.limited ? "!" : T.pct(popup.v, card.shown(p))) + " · " + p.reset).join("\n")
-                                : row.modelData.reset
+                            visible: !row.hasPair && !(row.sub && row.modelData.sameReset)
+                            text: row.modelData.reset
                             wrapMode: Text.WordWrap
                             font.pointSize: 7.5
                             color: popup.c.muted
+                        }
+                        // Paired pool windows (e.g. 5h + Weekly): one compact mini-box per window,
+                        // automatically generated for any provider/pool that reports multiple windows.
+                        Repeater {
+                            model: row.hasPair ? row.modelData.pair : []
+                            delegate: Rectangle {
+                                id: subWin
+                                required property var modelData
+                                required property int index
+                                readonly property color tone: subWin.index === 1
+                                    ? card.innerToneOf(subWin.modelData) : card.toneOf(subWin.modelData)
+                                readonly property real pctVal: Math.max(0, Math.min(100, card.shown(subWin.modelData)))
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                implicitHeight: subWinCol.implicitHeight + 8
+                                radius: 6.5
+                                color: Qt.alpha(popup.c.card, popup.isDark ? 0.72 : 0.9)
+                                border.color: popup.c.subtle
+                                ColumnLayout {
+                                    id: subWinCol
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    anchors.topMargin: 4
+                                    anchors.bottomMargin: 4
+                                    spacing: 2.5
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        Rectangle {
+                                            visible: subWin.modelData.tag !== ""
+                                            implicitWidth: Math.max(17, subTag.implicitWidth + 5)
+                                            implicitHeight: 14
+                                            radius: 3.5
+                                            color: Qt.alpha(subWin.tone, popup.isDark ? 0.22 : 0.14)
+                                            Text {
+                                                id: subTag
+                                                anchors.centerIn: parent
+                                                text: subWin.modelData.tag
+                                                color: subWin.tone
+                                                font.pointSize: 6.8
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                        Text {
+                                            text: subWin.modelData.short || subWin.modelData.label
+                                            textFormat: Text.PlainText
+                                            color: popup.c.text
+                                            font.pointSize: 7.8
+                                            font.weight: Font.Medium
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: subWin.modelData.limited ? "!" : T.pct(popup.v, card.shown(subWin.modelData))
+                                            color: subWin.modelData.limited ? popup.c.bad : popup.c.text
+                                            font.pointSize: 8
+                                            font.weight: Font.Bold
+                                            font.features: { "tnum": 1 }
+                                        }
+                                    }
+                                    Rectangle {
+                                        objectName: "limitTrack"
+                                        Layout.fillWidth: true
+                                        implicitHeight: 2
+                                        radius: 1
+                                        color: popup.c.track
+                                        Rectangle {
+                                            width: parent.width * (subWin.pctVal / 100)
+                                            height: parent.height
+                                            radius: 1
+                                            color: subWin.tone
+                                            Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                                        }
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: subWin.modelData.reset
+                                        wrapMode: Text.WordWrap
+                                        font.pointSize: 7
+                                        color: popup.c.muted
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1060,13 +1223,13 @@ Item {
         }
     }
 
-    // A small round toggle: which card or model the tray ring shows.
+    // A sleek mini tray-ring toggle: shows whether this card or pool owns the system tray icon.
     component TrayDot: Item {
         id: dot
         property int size: 13
         property color color
         property bool chosen: false
-        property bool partial: false  // the card is chosen through one of its models
+        property bool partial: false  // the card is chosen through one of its pools
         signal picked()
         implicitWidth: size
         implicitHeight: size
@@ -1075,13 +1238,16 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: width / 2
-            color: dot.chosen && !dot.partial ? dot.color : "transparent"
+            color: dot.chosen ? Qt.alpha(dot.color, dot.partial ? 0.16 : 0.24)
+                : (area.containsMouse ? popup.c.track : "transparent")
             border.width: 1.5
-            border.color: dot.chosen ? dot.color : area.containsMouse ? popup.c.text : popup.c.muted
-            Rectangle {  // a model of this card is in the tray: a dot inside the ring
-                visible: dot.partial
+            border.color: dot.chosen ? dot.color : area.containsMouse ? popup.c.text : Qt.alpha(popup.c.muted, 0.7)
+            Behavior on color { ColorAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: 120 } }
+            Rectangle {
+                visible: dot.chosen
                 anchors.centerIn: parent
-                width: parent.width * 0.4
+                width: parent.width * (dot.partial ? 0.36 : 0.48)
                 height: width
                 radius: width / 2
                 color: dot.color
@@ -1096,6 +1262,6 @@ Item {
             cursorShape: Qt.PointingHandCursor
             onClicked: dot.picked()
         }
-        Tip { visible: area.containsMouse; delay: 400; text: popup.v ? popup.v.text.trayTip : "" }
+        Tip { visible: area.containsMouse; delay: 350; text: popup.v ? popup.v.text.trayTip : "" }
     }
 }

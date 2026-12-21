@@ -242,6 +242,7 @@ def test_popup_keeps_its_place_on_every_screen(app, settings, qml_errors, monkey
     where, heights = (win.x(), edge()), set()
 
     def check(step):
+        time.sleep(0.02)
         settle(app, 6)
         pointer["pos"] = QPoint(win.x() + 30 + len(heights) * 37 % 340, win.y() + 40)  # clicks land inside
         settle(app, 2)
@@ -575,3 +576,136 @@ def test_tray_ring_is_drawn_for_the_panel_it_sits_on(monkeypatch, desktop, syste
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
     monkeypatch.setattr(theme, "system_is_dark", lambda: system_dark)
     assert theme.panel_is_dark() is expected
+
+
+def test_legacy_model_pin_and_tray_unpin_on_first_click_and_survive_pool_shrink(app, settings, qml_errors):
+    windows = [QuotaWindow("g5", "5-hour session · Gemini", 10.0, NOW + 3600, 300),
+               QuotaWindow("gw", "Weekly · Gemini", 20.0, NOW + 5 * 86400, 10080),
+               QuotaWindow("p5", "5-hour session · Claude and GPT", 5.0, NOW + 3600, 300),
+               QuotaWindow("pw", "Weekly · Claude and GPT", 30.0, NOW + 5 * 86400, 10080)]
+    q_two = Quota(State.OK, windows, plan="Google AI Pro", extra={"models": [
+        {"name": "Gemini Neon", "windows": ["g5", "gw"]},
+        {"name": "Claude Opus 5.5", "windows": ["p5", "pw"]},
+        {"name": "Claude Sonnet 5.5", "windows": ["p5", "pw"]},
+    ]})
+    ag_two = ProviderSnapshot("antigravity", "Antigravity", LocalUsage(State.NOT_INSTALLED), q_two)
+    settings.pinned["antigravity"] = "Claude Sonnet 5.5"  # legacy model-name pin
+    settings.tray_provider, settings.tray_label = "antigravity", "Claude Sonnet 5.5"
+    backend, popup = popup_for(settings)
+    popup.show()
+    view = viewmodel.widget_view([ag_two], NOW, settings.tray_provider, settings.pinned, settings.tray_label)
+    backend.set_view(view)
+    settle(app)
+    pool_key = view["limits"][0]["windows"][1]["key"]
+    assert pool_key == "group:Claude and GPT|Claude Opus 5.5|Claude Sonnet 5.5"
+    # Clicking the already-pinned/selected pool with its canonical key unpins/unsets on the FIRST click.
+    backend.pin("antigravity", pool_key)
+    assert settings.pinned == {}
+    backend.setTray("antigravity", pool_key)
+    assert (settings.tray_provider, settings.tray_label) == ("", "")
+    # Re-pinning saves the stable key, which still matches if the pool shrinks to a single model.
+    backend.pin("antigravity", pool_key)
+    assert settings.pinned == {"antigravity": pool_key}
+    q_one = Quota(State.OK, windows, plan="Google AI Pro", extra={"models": [
+        {"name": "Gemini Neon", "windows": ["g5", "gw"]},
+        {"name": "Claude Opus 5.5", "windows": ["p5", "pw"]},
+    ]})
+    ag_one = ProviderSnapshot("antigravity", "Antigravity", LocalUsage(State.NOT_INSTALLED), q_one)
+    v_one = viewmodel.widget_view([ag_one], NOW, "antigravity", settings.pinned)
+    assert v_one["ring"]["remaining"] == 70  # matched the pool (70% left), not Gemini (80% left)
+    assert qml_errors == []
+
+
+def test_dragged_card_destruction_clears_drag_without_saving_or_binding_loop(app, settings, qml_errors):
+    backend, popup = popup_for(settings)
+    popup.show()
+    s1 = snap(State.OK, State.OK)
+    s2 = ProviderSnapshot("codex", "Codex", s1.local, s1.quota)
+    backend.set_view(viewmodel.widget_view([s1, s2], NOW))
+    settle(app)
+    content = popup.content()
+
+    def walk(item):
+        yield item
+        for c in item.childItems():
+            yield from walk(c)
+
+    card = next(c for c in walk(popup.window.contentItem()) if c.objectName() == "providerCard")
+    content.setProperty("dragOrder", ["codex", "claude"])
+    card.setProperty("dragging", True)
+    # View refreshes and destroys cards mid-drag: must clear dragOrder without saving or QML binding loop.
+    backend.set_view(viewmodel.widget_view([], NOW))
+    settle(app)
+    assert settings.card_order == []
+    assert content.property("dragOrder") is None
+    assert qml_errors == []
+
+
+def _items(item):
+    yield item
+    for c in item.childItems():
+        yield from _items(c)
+
+
+def _named(popup, name):
+    return [i for i in _items(popup.window.contentItem()) if i.objectName() == name and i.isVisible()]
+
+
+@pytest.mark.parametrize("lang,limited_text", [("tr", "Doldu"), ("en", "Reached")])
+@pytest.mark.parametrize("limited", [True, False])
+@pytest.mark.parametrize("remaining", [True, False])
+def test_limit_bars_and_ring_text_fit(app, settings, qml_errors, lang, limited_text, limited, remaining):
+    """A row's bar is as long as its value, and the text inside two rings clears the inner one."""
+    from PySide6.QtCore import QPointF
+    from quotaring import i18n
+    settings.show_remaining = remaining
+    i18n.set_language(lang)
+    try:
+        q = Quota(State.OK, [QuotaWindow("five_hour", "5-hour session", 100.0 if limited else 80.0, NOW + 600, 300,
+                                         limited=limited),
+                             QuotaWindow("seven_day", "Weekly", 45.0, NOW + 86400, 10080)], plan="Pro")
+        backend, popup = popup_for(settings)
+        popup.show()
+        backend.set_view(viewmodel.widget_view(
+            [ProviderSnapshot("claude", "Claude Code", LocalUsage(State.NOT_INSTALLED), q)], NOW))
+        end = time.monotonic() + 0.4  # the bars grow for 260 ms
+        while time.monotonic() < end:
+            settle(app, 1)
+            time.sleep(0.005)
+        used = [100 if limited else 80, 45]
+        bars = [t.childItems()[0].width() / t.width() * 100 for t in _named(popup, "limitTrack")]
+        assert bars == pytest.approx([100 - u for u in used] if remaining else used, abs=1)
+
+        text, = _named(popup, "ringSubText")
+        gauge = text.parentItem().parentItem()
+        assert gauge.property("dual") is True
+        if limited:
+            assert text.property("text") == limited_text
+        assert text.property("truncated") is False
+        # The text's lower corners, from the ring's centre, stay inside the inner stroke.
+        middle = text.mapToItem(gauge, QPointF(text.width() / 2, text.property("baselineOffset")))
+        reach = ((text.property("contentWidth") / 2) ** 2 + (middle.y() - gauge.height() / 2) ** 2) ** 0.5
+        assert reach <= gauge.property("innerRadius") - gauge.property("lw") / 2
+        assert qml_errors == []
+    finally:
+        i18n.set_language("en")
+
+
+def test_pool_pin_highlights_and_toggles_in_the_ide_cache(app, settings, qml_errors):
+    """Antigravity closed: the cache has one row per model; the pool's pin shows on its first one."""
+    settings.pinned["antigravity"] = "group:Claude and GPT|Claude Opus 5.5|Claude Sonnet 5.5"
+    q = Quota(State.OK, [QuotaWindow(f"antigravity:{n}", n, u, NOW + 3600)
+                         for n, u in (("Gemini Neon", 50.0), ("Claude Opus 5.5", 5.0), ("Claude Sonnet 5.5", 5.0))])
+    backend, popup = popup_for(settings)
+    popup.show()
+    backend.set_view(viewmodel.widget_view(
+        [ProviderSnapshot("antigravity", "Antigravity", LocalUsage(State.NOT_INSTALLED), q)], NOW))
+    settle(app)
+    card, = _named(popup, "providerCard")
+    assert card.property("pinnedIndex") == 1
+    backend.pin("antigravity", "antigravity:Claude Sonnet 5.5")  # another row: moves the pin
+    settle(app)
+    assert settings.pinned == {"antigravity": "antigravity:Claude Sonnet 5.5"} and card.property("pinnedIndex") == 2
+    settings.pinned["antigravity"] = "group:Claude and GPT|Claude Opus 5.5|Claude Sonnet 5.5"
+    backend.pin("antigravity", "antigravity:Claude Opus 5.5")  # the highlighted row: releases it
+    assert settings.pinned == {} and qml_errors == []

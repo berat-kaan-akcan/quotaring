@@ -13,7 +13,7 @@ from PySide6.QtCore import Property, QObject, QPoint, QRect, QTimer, QUrl, Signa
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtQml import QJSValue, QQmlApplicationEngine
 
-from .. import paths
+from .. import paths, viewmodel
 from .theme import Palette
 
 log = logging.getLogger("quotaring")
@@ -206,10 +206,26 @@ class Backend(QObject):
         self.prefsChanged.emit()
         self.prefsSaved.emit()
 
+    def _same_row(self, provider: str, saved: str | None, target: str) -> bool:
+        """True when `saved` and `target` refer to the same limit/pool row (including legacy model names)."""
+        if not saved or not target:
+            return saved == target
+        if saved == target:
+            return True
+        if not isinstance(self._view, dict):
+            return False
+        for item in self._view.get("limits") or ():
+            if item.get("id") != provider:
+                continue
+            # The row shown as chosen is the first match: in the IDE's cache a pool is several rows.
+            shown = next((w for w in item.get("windows") or () if viewmodel.row_matches(w, saved)), None)
+            return shown is not None and viewmodel.row_matches(shown, target)
+        return False
+
     @Slot(str, str)
     def pin(self, provider, label):
         """Show this limit on the provider's ring; pinning the pinned one again unpins it."""
-        if self.settings.pinned.get(provider) == label:
+        if self._same_row(provider, self.settings.pinned.get(provider), label):
             self.settings.pinned.pop(provider, None)
         else:
             self.settings.pinned[provider] = label
@@ -222,7 +238,7 @@ class Backend(QObject):
         """Show this provider's limit (a model or limit when `label` is given) in the tray;
         choosing the chosen one again releases the tray back to the tightest of all."""
         s = self.settings
-        same = s.tray_provider == provider and s.tray_label == label
+        same = s.tray_provider == provider and self._same_row(provider, s.tray_label, label)
         s.tray_provider, s.tray_label = ("", "") if same else (provider, label)
         self.settings.clamp()
         self.prefsChanged.emit()

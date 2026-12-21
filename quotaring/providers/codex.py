@@ -93,7 +93,7 @@ def scan(states: FileStates, roots, now: float) -> bool:
         try:
             lines, offset = read_new_lines(
                 path, entry["offset"],
-                lambda l: b"token_count" in l or b"turn_context" in l or b"token_usage_record" in l,
+                lambda line: b"token_count" in line or b"turn_context" in line or b"token_usage_record" in line,
             )
         except OSError:
             continue

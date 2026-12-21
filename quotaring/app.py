@@ -42,8 +42,8 @@ def make_icon(accent: str = theme.DEFAULT_ACCENT) -> QIcon:
         c, r, w, tail, scale = (124, 74, 50, 106, 0.8) if size <= 32 else (125, 80, 36, 116, 0.74)
         k = size / 256
 
-        def at(v):  # canvas coordinate -> pixel, as translate(124) scale(s) translate(-128) in the SVG
-            return (124 + scale * (v - 128)) * k
+        def at(v, s=scale, k=k):  # canvas coordinate -> pixel, as translate(124) scale(s) translate(-128) in the SVG
+            return (124 + s * (v - 128)) * k
         rr, ww = r * scale * k, w * scale * k
         p.setPen(QPen(QColor(color), ww, Qt.SolidLine, Qt.RoundCap))
         p.setBrush(Qt.NoBrush)
@@ -432,9 +432,11 @@ class Controller(QObject):
         if result is not None:
             snap = (self.engine.apply_local if kind == "local" else self.engine.apply_quota)(pid, result)
             self._maybe_notify(snap)  # local scans can reveal a limit hit before the next quota poll
+            self.update_view()  # reflect finished providers right away, even while slower ones still run
         if not self.engine.busy:
             self.engine.save_cache()
-            self.update_view()
+            if result is None:
+                self.update_view()
         self._update_status()
 
     def _update_status(self):

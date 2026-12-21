@@ -1,8 +1,7 @@
 import QtQuick
 
-// Two concentric arcs: the outer one for the first limit window (5 hours), the inner one for
-// the second (weekly). Values are 0–100; a negative value draws only the track. Each ring
-// carries a short tag where it starts (12 o'clock), so it says which limit it is.
+// Concentric quota gauge: single ring for one-window providers, or outer (5h) + inner (weekly)
+// arcs for two-window providers. Values are 0–100; a negative value draws only the track.
 Item {
     id: gauge
     property real outer: -1
@@ -20,16 +19,17 @@ Item {
     property color subColor
     property int highlight: -1  // 0 outer, 1 inner: the other ring fades
     readonly property int hoverRing: area.ring
-    readonly property real lw: width * 0.085
-    readonly property real gap: lw * 0.7
-    readonly property real outerRadius: width / 2 - lw / 2
-    readonly property real innerRadius: width / 2 - lw * 1.5 - gap
+    readonly property bool dual: inner >= 0
+    readonly property real lw: width * (dual ? 0.076 : 0.092)
+    readonly property real gap: lw * 0.9
+    readonly property real outerRadius: width / 2 - lw / 2 - 2
+    readonly property real innerRadius: outerRadius - lw - gap
 
     // Animated copies, so the arcs sweep in when the popup opens or a value changes.
     property real shownOuter: Math.max(0, outer)
     property real shownInner: Math.max(0, inner)
-    Behavior on shownOuter { NumberAnimation { duration: 600; easing.type: Easing.OutCubic } }
-    Behavior on shownInner { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
+    Behavior on shownOuter { NumberAnimation { duration: 560; easing.type: Easing.OutCubic } }
+    Behavior on shownInner { NumberAnimation { duration: 660; easing.type: Easing.OutCubic } }
 
     function sweep() {
         shownOuter = 0;
@@ -46,12 +46,13 @@ Item {
             ctx.reset();
             const c = width / 2;
             const rings = [[gauge.outerRadius, gauge.outer, gauge.shownOuter, gauge.outerColor, 0]];
-            if (gauge.inner >= 0)
+            if (gauge.dual)
                 rings.push([gauge.innerRadius, gauge.inner, gauge.shownInner, gauge.innerColor, 1]);
             ctx.lineWidth = gauge.lw;
             ctx.lineCap = "round";
             for (const [r, raw, value, tone, index] of rings) {
-                ctx.globalAlpha = gauge.highlight >= 0 && gauge.highlight !== index ? 0.25 : 1;
+                const faded = gauge.highlight >= 0 && gauge.highlight !== index;
+                ctx.globalAlpha = faded ? 0.22 : 1;
                 ctx.strokeStyle = gauge.track;
                 ctx.beginPath();
                 ctx.arc(c, c, r, 0, 2 * Math.PI);
@@ -72,26 +73,31 @@ Item {
     onTrackChanged: art.requestPaint()
     onInnerChanged: art.requestPaint()
     onHighlightChanged: art.requestPaint()
+    onWidthChanged: art.requestPaint()
 
-    // Tags sit on each ring's start; a chip in the card colour cuts the stroke there.
+    // Tags sit on each ring's start when there are two rings; a single ring names its limit in the middle.
     Repeater {
-        model: gauge.inner >= 0 ? [0, 1] : (gauge.outer >= 0 ? [0] : [])
+        model: gauge.dual ? [0, 1] : []
         delegate: Rectangle {
             required property int modelData
             readonly property real r: modelData === 0 ? gauge.outerRadius : gauge.innerRadius
+            readonly property color tone: modelData === 0 ? gauge.outerColor : gauge.innerColor
             x: gauge.width / 2 - width / 2
             y: gauge.height / 2 - r - height / 2
-            width: tag.implicitWidth + 6
-            height: gauge.lw + 3
+            width: Math.max(height, tag.implicitWidth + 7)
+            height: gauge.lw + 4
             radius: height / 2
             color: gauge.tagBackground
-            opacity: gauge.highlight >= 0 && gauge.highlight !== modelData ? 0.35 : 1
+            border.width: 1
+            border.color: Qt.alpha(tone, 0.35)
+            opacity: gauge.highlight >= 0 && gauge.highlight !== modelData ? 0.3 : 1
+            Behavior on opacity { NumberAnimation { duration: 120 } }
             Text {
                 id: tag
                 anchors.centerIn: parent
                 text: parent.modelData === 0 ? gauge.outerTag : gauge.innerTag
-                color: parent.modelData === 0 ? gauge.outerColor : gauge.innerColor
-                font.pixelSize: Math.max(8, gauge.lw * 1.05)
+                color: parent.tone
+                font.pixelSize: Math.max(8, gauge.lw * 0.98)
                 font.weight: Font.Bold
             }
         }
@@ -99,38 +105,46 @@ Item {
 
     Column {
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: 2
+        anchors.verticalCenterOffset: gauge.dual ? -1 : 0  // up a little: the last line needs the wider part
         spacing: -1
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: gauge.centerText
             color: gauge.textColor
-            font.pixelSize: gauge.width * (gauge.centerText.length > 4 ? 0.15 : 0.19)
+            font.pixelSize: gauge.width * (gauge.centerText.length > 4 ? 0.14 : (gauge.dual ? 0.175 : 0.21))
             font.weight: Font.Bold
             font.features: { "tnum": 1 }
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: gauge.label !== ""
-            // Inside the inner ring: long model names shrink a little, then elide.
-            width: Math.min(implicitWidth, 2 * (gauge.innerRadius - gauge.lw) - 4)
+            // Inside the inner ring: long names shrink a little, then elide.
+            width: Math.min(implicitWidth, 2 * ((gauge.dual ? gauge.innerRadius : gauge.outerRadius) - gauge.lw) - 6)
             horizontalAlignment: Text.AlignHCenter
             text: gauge.label
             textFormat: Text.PlainText
             color: gauge.textColor
-            opacity: 0.85
-            font.pixelSize: gauge.width * 0.085
+            opacity: 0.82
+            font.pixelSize: gauge.width * 0.084
             fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: gauge.width * 0.07
+            minimumPixelSize: gauge.width * 0.068
             elide: Text.ElideRight
             font.weight: Font.DemiBold
         }
         Text {
+            objectName: "ringSubText"
             anchors.horizontalCenter: parent.horizontalCenter
             visible: gauge.subText !== ""
+            // Sits lower inside the circle, where the chord is narrower than the diameter.
+            width: Math.min(implicitWidth, 2 * ((gauge.dual ? gauge.innerRadius : gauge.outerRadius) - gauge.lw) - 12)
+            horizontalAlignment: Text.AlignHCenter
             text: gauge.subText
+            textFormat: Text.PlainText
             color: gauge.subColor
-            font.pixelSize: gauge.width * 0.08
+            font.pixelSize: gauge.width * 0.078
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: gauge.width * 0.068
+            elide: Text.ElideRight
         }
     }
 
@@ -143,8 +157,8 @@ Item {
         property int ring: -1
         function pick(mx, my) {
             const d = Math.hypot(mx - width / 2, my - height / 2);
-            if (Math.abs(d - gauge.outerRadius) <= gauge.lw * 0.9) return 0;
-            if (gauge.inner >= 0 && Math.abs(d - gauge.innerRadius) <= gauge.lw * 0.9) return 1;
+            if (Math.abs(d - gauge.outerRadius) <= gauge.lw * 0.95) return 0;
+            if (gauge.dual && Math.abs(d - gauge.innerRadius) <= gauge.lw * 0.95) return 1;
             return -1;
         }
         onPositionChanged: mouse => ring = pick(mouse.x, mouse.y)

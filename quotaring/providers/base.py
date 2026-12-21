@@ -128,7 +128,13 @@ class JsonLineProcess:
                 self.lines.put(line)
         except (OSError, ValueError):
             pass
-        self.lines.put(None)
+        finally:
+            if self.proc.stdout is not None:
+                try:
+                    self.proc.stdout.close()
+                except OSError:
+                    pass
+            self.lines.put(None)
 
     def send(self, obj: dict) -> None:
         try:
@@ -158,25 +164,33 @@ class JsonLineProcess:
     def close(self) -> None:
         with _live_lock:
             _live.discard(self)
-        if self.proc.poll() is None:
-            try:
-                self.proc.stdin.close()
-            except OSError:
-                pass
-            try:
-                self.proc.wait(1)  # the CLIs exit at end of input
-                return
-            except subprocess.TimeoutExpired:
-                pass
-            if os.name == "nt":
-                self.kill()  # TerminateProcess would leave a .cmd shim's child running
-            else:
-                self.proc.terminate()
-            try:
-                self.proc.wait(2)
-            except subprocess.TimeoutExpired:
-                self.kill()
-                self.proc.wait()
+        try:
+            if self.proc.poll() is None:
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.proc.wait(1)  # the CLIs exit at end of input
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
+                if os.name == "nt":
+                    self.kill()  # TerminateProcess would leave a .cmd shim's child running
+                else:
+                    self.proc.terminate()
+                try:
+                    self.proc.wait(2)
+                except subprocess.TimeoutExpired:
+                    self.kill()
+                    self.proc.wait()
+        finally:
+            # Never close stdout here: _pump holds its buffer lock while reading and closes it on EOF.
+            if self.proc.stdin is not None:
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
 
 
 class Provider:

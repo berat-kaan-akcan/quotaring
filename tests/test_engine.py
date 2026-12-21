@@ -145,3 +145,30 @@ def test_with_retries_backoff():
     except QuotaError as e:
         assert e.state == State.NOT_AUTHENTICATED
     assert len(calls) == 1  # non-transient: no retry
+
+
+def test_json_line_process_close_does_not_block_on_grandchild_stdout():
+    """If a CLI spawns a background grandchild that keeps stdout open, close() must not hang."""
+    import sys
+    from quotaring.providers.base import JsonLineProcess
+
+    if not sys.platform.startswith("linux"):
+        return
+    # Child spawns a 5s sleeping grandchild inheriting stdout, writes one JSON line, then exits.
+    code = (
+        "import json, subprocess, sys; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)']); "
+        "print(json.dumps({'pid': p.pid}), flush=True)"
+    )
+    proc = JsonLineProcess([sys.executable, "-c", code])
+    msg = proc.receive(time.monotonic() + 5)
+    t0 = time.monotonic()
+    proc.close()
+    elapsed = time.monotonic() - t0
+    try:
+        import os
+        import signal
+        os.kill(msg["pid"], signal.SIGKILL)
+    except OSError:
+        pass
+    assert elapsed < 1.5

@@ -93,6 +93,17 @@ def test_autostart_desktop_file(isolated_dirs):
     autostart.set_enabled(False)  # idempotent
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="XDG autostart is Linux only")
+def test_autostart_icon_uses_quotaring_only_when_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "sys"))
+    assert "Icon=utilities-system-monitor" in autostart.desktop_entry(["quotaring"], None)
+    icon = tmp_path / "data" / "icons" / "hicolor" / "64x64" / "apps" / "quotaring.png"
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b"")
+    assert "Icon=quotaring" in autostart.desktop_entry(["quotaring"], None)
+
+
 def test_autostart_starts_the_appimage_not_its_mount(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", "/tmp/.mount_quotaXYZ/usr/bin/quotaring")

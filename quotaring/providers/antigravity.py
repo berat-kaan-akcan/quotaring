@@ -35,6 +35,7 @@ on the next refresh without a code change.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import logging
 import os
@@ -459,7 +460,8 @@ def _epoch(iso) -> float | None:
 
 
 def _groups(data) -> list[dict]:
-    groups = (data.get("response") or {}).get("groups") if isinstance(data, dict) else None
+    resp = data.get("response") if isinstance(data, dict) else None
+    groups = resp.get("groups") if isinstance(resp, dict) else None
     return [g for g in groups if isinstance(g, dict)] if isinstance(groups, list) else []
 
 
@@ -481,7 +483,7 @@ def parse_quota_summary(data: dict) -> list[QuotaWindow]:
         buckets.sort(key=lambda b: BUCKET_WINDOWS[b["window"]][1])  # 5 hours before weekly
         for b in buckets:
             frac = b.get("remainingFraction", 0.0)  # proto3 JSON omits zero
-            if not isinstance(frac, (int, float)) or not name:
+            if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not name:
                 continue
             label, minutes = BUCKET_WINDOWS[b["window"]]
             windows.append(QuotaWindow(f"antigravity:{b.get('bucketId') or name + ':' + b['window']}",
@@ -506,9 +508,10 @@ def _server_levels(data: dict) -> frozenset:
 def model_families(status: dict) -> list[str]:
     """Model families in the IDE's order from a GetUserStatus reply: model labels without their
     thinking level. Nothing else is read."""
-    data = ((status or {}).get("userStatus") or {}).get("cascadeModelConfigData") or {}
+    us = status.get("userStatus") if isinstance(status, dict) else None
+    data = us.get("cascadeModelConfigData") if isinstance(us, dict) else None
     configs = data.get("clientModelConfigs") if isinstance(data, dict) else None
-    levels = _server_levels(data)
+    levels = _server_levels(data) if isinstance(data, dict) else frozenset()
     out: list[str] = []
     for c in configs if isinstance(configs, list) else []:
         label = c.get("label") if isinstance(c, dict) else None
@@ -538,6 +541,26 @@ def group_models(families: list[str], data: dict, windows: list[QuotaWindow]) ->
     return out
 
 
+def _status_plan(status: dict) -> str | None:
+    """Plan/tier name from a GetUserStatus reply, when present."""
+    us = status.get("userStatus") if isinstance(status, dict) else None
+    tier = us.get("userTier") if isinstance(us, dict) else None
+    name = tier.get("name") if isinstance(tier, dict) else None
+    return _plain(name).strip() or None if isinstance(name, str) else None
+
+
+def _latest_db(dbs: list[Path]) -> Path | None:
+    best: tuple[float, Path] | None = None
+    for p in dbs:
+        try:
+            mt = os.path.getmtime(p)
+        except OSError:
+            continue
+        if best is None or mt > best[0]:
+            best = (mt, p)
+    return best[1] if best else None
+
+
 class AntigravityProvider(Provider):
     id = "antigravity"
     name = "Antigravity"
@@ -548,6 +571,8 @@ class AntigravityProvider(Provider):
         self.state_dbs = state_dbs
         self.servers = servers
         self._cache: dict | None = None
+        self._last_families: list[str] = []
+        self._last_plan: str | None = None
 
     def _roots(self) -> list[Path]:
         return self.roots if self.roots is not None else paths.antigravity_roots()
@@ -600,42 +625,70 @@ class AntigravityProvider(Provider):
                           exact=True, files=len(live), detail=detail, daily=daily_totals(events, now),
                           names=names)
 
-    def _live_quota(self) -> tuple[list[QuotaWindow], list[dict]]:
-        """Group limits and the models in each, from a running language server."""
+    def _live_quota(self) -> tuple[list[QuotaWindow], list[dict], str | None]:
+        """Group limits, the models in each, and plan name from a running language server."""
         for port, token in self.servers if self.servers is not None else running_servers():
             try:
                 summary = fetch(port, token, QUOTA_SUMMARY_PATH)
                 windows = parse_quota_summary(summary)
-                if not windows:
-                    continue
-                families = model_families(fetch(port, token, USER_STATUS_PATH))
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, TypeError, http.client.HTTPException) as e:
                 log.info("antigravity: quota from port %s failed (%s)", port, type(e).__name__)
                 continue
-            return windows, group_models(families, summary, windows)
-        return [], []
+            if not windows:
+                continue
+            try:
+                status = fetch(port, token, USER_STATUS_PATH)
+                families = model_families(status)
+                plan = _status_plan(status)
+            except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as e:
+                log.info("antigravity: user status from port %s failed (%s)", port, type(e).__name__)
+                families, plan = [], None
+            if families:
+                self._last_families = families
+            else:
+                families = self._last_families
+            if plan:
+                self._last_plan = plan
+            else:
+                plan = self._last_plan
+            return windows, group_models(families, summary, windows), plan
+        return [], [], None
 
     def _collect_quota(self, now: float) -> Quota:
         dbs = [p for p in (self.state_dbs if self.state_dbs is not None else paths.antigravity_ide_state_dbs())
                if p.is_file()]
-        live, models = self._live_quota()
+        live, models, live_plan = self._live_quota()
         if live:
-            blob = read_user_status(max(dbs, key=os.path.getmtime)) if dbs else None
-            plan = parse_user_status(blob)[1] if blob else None  # the summary carries no plan name
+            plan = live_plan
+            if not plan and dbs:
+                db = _latest_db(dbs)
+                blob = read_user_status(db) if db else None
+                if blob:
+                    try:
+                        plan = parse_user_status(blob)[1]
+                    except ValueError:
+                        plan = None
             return Quota(State.OK, live, plan=plan, source="Antigravity (running)", updated_at=now,
                          extra={"models": models} if models else {})
-        if not dbs:
+        db = _latest_db(dbs)
+        if db is None:
             return Quota(State.UNAVAILABLE, source="none",
                          detail="Open the Antigravity IDE once: it stores the account limits locally")
-        db = max(dbs, key=os.path.getmtime)
         blob = read_user_status(db)
         if blob is None:
             return Quota(State.UNAVAILABLE, source="Antigravity IDE",
                          detail="Antigravity IDE has not stored the account limits yet")
-        windows, plan = parse_user_status(blob)
+        try:
+            windows, plan = parse_user_status(blob)
+        except ValueError:
+            return Quota(State.UNAVAILABLE, source="Antigravity IDE",
+                         detail="Antigravity IDE has not stored the account limits yet")
         if not windows:
             return Quota(State.UNSUPPORTED, plan=plan, source="Antigravity IDE")
-        written = os.path.getmtime(db)
+        try:
+            written = os.path.getmtime(db)
+        except OSError:
+            written = now
         stale = now - written > QUOTA_STALE_AFTER
         return Quota(State.STALE if stale else State.OK, windows, plan=plan, source="Antigravity IDE (local cache)",
                      detail="Open the Antigravity IDE to refresh its limits" if stale else "",

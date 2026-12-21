@@ -133,7 +133,7 @@ def scan(states: FileStates, roots, now: float) -> bool:
         try:
             lines, offset = read_new_lines(
                 path, entry["offset"],
-                lambda l: (b'"assistant"' in l and b'"usage"' in l) or b'"quotaLimits"' in l,
+                lambda line: (b'"assistant"' in line and b'"usage"' in line) or b'"quotaLimits"' in line,
             )
         except OSError:
             continue  # retried next refresh: size/mtime stay stale

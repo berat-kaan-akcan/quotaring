@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 
 from ..i18n import language, tr, tr_label, weekday
+from ..model import State
 
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-from ..model import State
 
 STATE_TEXT = {
     State.OK: "OK",

@@ -32,6 +32,21 @@ def desktop_file() -> Path:
     return Path(base) / "autostart" / f"{APP_ID}.desktop"
 
 
+def _desktop_icon(icon_roots: list[Path] | None = None) -> str:
+    """Use the installed `quotaring` icon when present in XDG icon dirs, else a standard fallback."""
+    if icon_roots is None:
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        data_dirs = [Path(d) for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d]
+        icon_roots = [d / "icons" / "hicolor" for d in (data_home, *data_dirs)]
+    for root in icon_roots:
+        try:
+            if any(root.glob(f"*/apps/{APP_ID}.*")):
+                return APP_ID
+        except OSError:
+            continue
+    return "utilities-system-monitor"
+
+
 def desktop_entry(cmd: list[str], cwd: str | None) -> str:
     lines = [
         "[Desktop Entry]",
@@ -39,7 +54,7 @@ def desktop_entry(cmd: list[str], cwd: str | None) -> str:
         "Name=QuotaRing",
         "Comment=Claude Code, Codex and Antigravity usage",
         "Exec=" + " ".join(shlex.quote(c) for c in cmd),
-        "Icon=utilities-system-monitor",
+        "Icon=" + _desktop_icon(),
         "Terminal=false",
         "X-GNOME-Autostart-enabled=true",
     ]

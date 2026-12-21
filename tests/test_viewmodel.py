@@ -130,11 +130,11 @@ def test_tokens_view_groups_and_periods():
     assert json.loads(json.dumps(viewmodel.widget_view([snap()], NOW)))["ring"]["available"]
 
 
-def test_antigravity_models_one_row_each_with_ring_pair():
+def test_antigravity_models_grouped_by_shared_quota_pool():
     i18n.set_language("en")
     windows = [QuotaWindow("g5", "5-hour session · Gemini", 10.0, NOW + 3600, 300),
                QuotaWindow("gw", "Weekly · Gemini", 1.0, NOW + 5 * 86400, 10080),
-               QuotaWindow("p5", "5-hour session · Claude and GPT", 0.0, NOW + 3600, 300),
+               QuotaWindow("p5", "5-hour session · Claude and GPT", 0.0, None, 300),
                QuotaWindow("pw", "Weekly · Claude and GPT", 12.0, NOW + 5 * 86400, 10080),
                QuotaWindow("aw", "Weekly · Gemini 4 Argon", 22.0, NOW + 5 * 86400, 10080)]
     q = Quota(State.OK, windows, extra={"models": [
@@ -142,12 +142,18 @@ def test_antigravity_models_one_row_each_with_ring_pair():
         {"name": "Claude Opus 5.5", "windows": ["p5", "pw"]}, {"name": "Claude Sonnet 5.5", "windows": ["p5", "pw"]}]})
     item = viewmodel.limits_view([ProviderSnapshot("antigravity", "Antigravity", LocalUsage(State.OK), q)], NOW)[0]
     rows = item["windows"]
-    assert [(r["label"], r["tag"], r["remaining"]) for r in rows] == [
-        ("Gemini 4 Argon", "GA", 78), ("Gemini 3.8 Flash", "GF", 90), ("Claude Opus 5.5", "CO", 88),
-        ("Claude Sonnet 5.5", "CS", 88)]
+    assert [(r["label"], r["tag"], r["remaining"], r["members"]) for r in rows] == [
+        ("Gemini 4 Argon", "GA", 78, []),
+        ("Gemini 3.8 Flash", "GF", 90, []),
+        ("Claude and GPT", "CA", 88, ["Claude Opus 5.5", "Claude Sonnet 5.5"]),
+    ]
     assert [w["tag"] for w in rows[1]["pair"]] == ["5h", "W"] and len(rows[0]["pair"]) == 1
     assert [w["short"] for w in rows[1]["pair"]] == ["5 hours", "Weekly"]  # the ring's name on hover
+    assert rows[2]["pair"][0]["reset"] == "Ready"  # unused window with no reset time
     assert rows[2]["reset"].startswith("W · ")
+    # A previously saved tray/pinned model name inside a grouped pool still resolves to that pool.
+    r = viewmodel.chosen_ring([item], "antigravity", "Claude Sonnet 5.5", None)
+    assert r is not None and r["remaining"] == 88 and r["label"] == "Antigravity · Claude and GPT"
     json.dumps(item)
 
 
@@ -213,3 +219,33 @@ def test_per_model_limit_is_a_sub_row_of_its_general_one():
     now = _t.time()
     rows = viewmodel.limits_view([_focus_snap(now)], now)[0]["windows"]
     assert "sub" not in rows[1] and rows[2]["sub"] == "Fable" and rows[2]["sameReset"] is True
+
+
+def test_pool_choice_survives_missing_windows_and_the_ide_cache():
+    i18n.set_language("en")
+    five = QuotaWindow("antigravity:3p-5h", "5-hour session · Claude and GPT", 5.0, NOW + 3600, 300)
+    week = QuotaWindow("antigravity:3p-weekly", "Weekly · Claude and GPT", 12.0, NOW + 86400, 10080)
+    gem = QuotaWindow("antigravity:gemini-weekly", "Weekly · Gemini", 60.0, NOW + 86400, 10080)  # the tightest
+
+    def limits(windows, models=True):
+        pool = [w.key for w in windows if w.label.endswith("Claude and GPT")]
+        extra = {"models": [{"name": "Gemini Neon", "windows": [gem.key]},
+                            {"name": "Claude Opus 5.5", "windows": pool},
+                            {"name": "Claude Sonnet 5.5", "windows": pool}]} if models else {}
+        return viewmodel.limits_view([ProviderSnapshot(
+            "antigravity", "Antigravity", LocalUsage(State.OK), Quota(State.OK, windows, extra=extra))], NOW)
+
+    def chosen(view, saved):
+        return viewmodel.chosen_ring(view, "antigravity", saved)["label"]
+
+    live = limits([five, week, gem])
+    key = next(w["key"] for w in live[0]["windows"] if w["label"] == "Claude and GPT")
+    cache = limits([QuotaWindow(f"antigravity:{n}", n, u, NOW + 3600)
+                    for n, u in (("Gemini Neon", 60.0), ("Claude Opus 5.5", 12.0))], models=False)
+    assert chosen(live, key) == "Antigravity · Claude and GPT"
+    assert chosen(limits([week, gem]), key) == "Antigravity · Claude and GPT"  # no 5-hour window
+    assert chosen(limits([five, week, gem], models=False), key).endswith("Claude and GPT")  # no model list
+    assert chosen(cache, key) == "Antigravity · Claude Opus 5.5"  # Antigravity closed
+    # And the other way: chosen while it was closed, or before the models were known.
+    for saved in ("antigravity:Claude Opus 5.5", five.key):
+        assert chosen(live, saved) == "Antigravity · Claude and GPT"
