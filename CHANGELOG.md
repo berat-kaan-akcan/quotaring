@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-21
+
+### Changed
+- Provider cards now have clearer visual identity and hierarchy: provider header, plan badge and
+  tray pin at the top, subtle provider-tinted accent stripe and active-tray border, mini progress
+  bars inside limit rows, and crisper dual-ring contrast (`5h` / `W` tags and inner arc clarity).
+- Antigravity models that share the exact same quota bucket are now grouped into a single pool
+  row (e.g. `Gemini`, `Claude and GPT`) with compact `5h` and `Weekly` sub-boxes inside, instead
+  of repeating identical rows for every model in the group; full model names remain in the hover
+  tooltip.
+- Unused limit windows with no reset timestamp now show "Ready" instead of "reset time unknown",
+  and the Tokens page hides providers with zero usage in the selected period.
+- Dual rings show "Reached" ("Doldu") when a limit is full so the label always stays cleanly
+  inside the inner circle.
+
+### Fixed
+- Background refreshes now update the popup as each provider finishes instead of waiting for the
+  slowest CLI query to finish or time out.
+- Antigravity live quota queries now tolerate `http.client.HTTPException` and unexpected JSON
+  shapes, keep live windows and the last known model groups/plan when `GetUserStatus` fails
+  transiently, and read the live plan name directly from `GetUserStatus`.
+- `JsonLineProcess` closes `stdout` in its reader thread rather than blocking `close()` when a
+  grandchild process keeps `stdout` open, preventing pipe leaks and hangs.
+- Pool pins and tray selections use a stable key (`group:...`) that unpins on the first click for
+  legacy saved model names and survives missing windows, pool size changes, and IDE cache
+  fallback.
+- Fixed outer-ring warning colours when the inner ring was tighter, row progress bars in "used"
+  mode when a limit is full, drag state cleanup if cards refresh mid-drag, price download
+  error/header handling, duplicate Turkish translation keys, and Linux autostart icon fallback.
+
 ## [0.3.4] - 2026-12-05
 
 ### Fixed
@@ -143,7 +173,8 @@ First public release.
   installer and zip. The Linux builds use the system's `libstdc++`: the build machine's older
   copy kept newer Mesa drivers (Arch, CachyOS) from loading, so the app could not start.
 
-[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.1...v0.3.2
