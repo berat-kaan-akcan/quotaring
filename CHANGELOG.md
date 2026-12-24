@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-24
+
 ### Changed
 - Linux: the popup is drawn without the GPU, so its driver no longer stays in memory (about 150 MB
   resident instead of 250 MB on a laptop with NVIDIA graphics). Set `QT_QUICK_BACKEND=rhi` to draw
@@ -178,7 +180,8 @@ First public release.
   installer and zip. The Linux builds use the system's `libstdc++`: the build machine's older
   copy kept newer Mesa drivers (Arch, CachyOS) from loading, so the app could not start.
 
-[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/berat-kaan-akcan/quotaring/compare/v0.3.2...v0.3.3
