@@ -171,3 +171,25 @@ def test_software_rendering_on_linux_unless_the_user_chose_a_renderer():
     assert backend("linux", QT_QUICK_BACKEND="rhi") == "rhi"
     assert backend("linux", QSG_RHI_BACKEND="vulkan") is None
     assert backend("win32") is None
+
+
+def test_unused_memory_is_released_at_most_once_a_minute(monkeypatch):
+    from quotaring import memory
+
+    trims = []
+    libc = type("Libc", (), {"malloc_trim": lambda self, pad: trims.append(pad)})()
+    monkeypatch.setattr(memory, "_libc", lambda: libc)
+    monkeypatch.setattr(memory, "_last_trim", 0.0)
+    assert memory.release_unused(100.0)
+    assert not memory.release_unused(159.0)
+    assert memory.release_unused(160.0)
+    assert len(trims) == 2
+
+
+def test_memory_helpers_do_nothing_without_glibc(monkeypatch):
+    from quotaring import memory
+
+    monkeypatch.setattr(memory, "_libc", lambda: None)
+    monkeypatch.setattr(memory, "_last_trim", 0.0)
+    assert not memory.share_one_heap()
+    assert not memory.release_unused(100.0)

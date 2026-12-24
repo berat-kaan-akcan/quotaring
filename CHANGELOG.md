@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Linux: the popup is drawn without the GPU, so its driver no longer stays in memory (about 150 MB
   resident instead of 250 MB on a laptop with NVIDIA graphics). Set `QT_QUICK_BACKEND=rhi` to draw
   with the GPU again.
+- Linux: background refreshes share one heap and return freed memory to the system, which saves
+  about 6 MB.
 
 ## [0.3.5] - 2026-12-21
 

@@ -13,8 +13,8 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontDataba
                            QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import (__version__, alerts, autostart, paths, pricing, settings as settings_mod, traypin, traysetup, updater,
-               viewmodel)
+from . import (__version__, alerts, autostart, memory, paths, pricing, settings as settings_mod, traypin, traysetup,
+               updater, viewmodel)
 from .engine import Engine
 from .providers import ALL
 from .providers.base import shutdown_children
@@ -437,6 +437,7 @@ class Controller(QObject):
             self.engine.save_cache()
             if result is None:
                 self.update_view()
+            memory.release_unused()
         self._update_status()
 
     def _update_status(self):
@@ -614,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
         # Wayland clients cannot place their own windows; without layer-shell, XWayland can.
         os.environ["QT_QPA_PLATFORM"] = "xcb"
     prefer_software_rendering()
+    memory.share_one_heap()
     # One widget per user session. QLockFile checks the owner PID, so a crashed run's lock is taken over.
     lock_dir = paths.cache_dir()
     lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
