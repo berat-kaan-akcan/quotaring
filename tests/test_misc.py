@@ -158,3 +158,16 @@ def test_tray_entry_matches_own_exe():
     assert traypin.same_exe(r"{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}\Programs\QuotaRing\quotaring.exe", exe)
     assert not traypin.same_exe(r"C:\Python\pythonw.exe", exe)
     assert not traypin.same_exe(r"C:\Other\QuotaRing\quotaring.exe", exe)
+
+
+def test_software_rendering_on_linux_unless_the_user_chose_a_renderer():
+    from quotaring.app import prefer_software_rendering
+
+    def backend(platform, **env):
+        prefer_software_rendering(env, platform)
+        return env.get("QT_QUICK_BACKEND")
+
+    assert backend("linux") == "software"
+    assert backend("linux", QT_QUICK_BACKEND="rhi") == "rhi"
+    assert backend("linux", QSG_RHI_BACKEND="vulkan") is None
+    assert backend("win32") is None

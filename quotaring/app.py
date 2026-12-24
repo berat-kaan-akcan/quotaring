@@ -581,6 +581,17 @@ class Controller(QObject):
         self.app.quit()
 
 
+def prefer_software_rendering(environ=None, platform: str = sys.platform) -> None:
+    """Draw the popup on the CPU on Linux, unless the user chose a Qt Quick renderer.
+
+    The GPU driver stays in memory after the popup closes: about 250 MB resident with it, 150 MB
+    without (NVIDIA + Mesa). The popup is small, has no shader effects and looks the same.
+    """
+    environ = os.environ if environ is None else environ
+    if platform == "linux" and not environ.get("QSG_RHI_BACKEND"):
+        environ.setdefault("QT_QUICK_BACKEND", "software")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="quotaring", description="AI usage desktop widget")
     parser.add_argument("--version", action="version", version=__version__)
@@ -602,6 +613,7 @@ def main(argv: list[str] | None = None) -> int:
             args.xwayland or layer_shell_import_dir() is None):
         # Wayland clients cannot place their own windows; without layer-shell, XWayland can.
         os.environ["QT_QPA_PLATFORM"] = "xcb"
+    prefer_software_rendering()
     # One widget per user session. QLockFile checks the owner PID, so a crashed run's lock is taken over.
     lock_dir = paths.cache_dir()
     lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
